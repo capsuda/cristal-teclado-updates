@@ -4,6 +4,7 @@ import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.icu.text.BreakIterator;
@@ -20,6 +21,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -102,6 +104,12 @@ public final class CristalIme extends InputMethodService {
         surface.setPadding(dp(6), dp(6), dp(6), dp(2));
         surface.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         surface.setLayoutParams(new ViewGroup.LayoutParams(-1, -2));
+        surface.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.post(() -> updateNavigationPadding(view));
+            return insets;
+        });
+        surface.addOnLayoutChangeListener((view, left, top, right, bottom,
+                oldLeft, oldTop, oldRight, oldBottom) -> updateNavigationPadding(view));
         configureGlass();
         render();
         return surface;
@@ -134,6 +142,25 @@ public final class CristalIme extends InputMethodService {
             int candidatesStart, int candidatesEnd) {
         super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, candidatesStart, candidatesEnd);
         if (oldStart != newStart || oldEnd != newEnd) refreshTyping();
+    }
+
+    private void updateNavigationPadding(View view) {
+        WindowInsets insets = view.getRootWindowInsets();
+        if (insets == null || view.getDisplay() == null) return;
+        int navBottom = Build.VERSION.SDK_INT >= 30
+                ? insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+                : insets.getStableInsetBottom();
+        Point display = new Point();
+        view.getDisplay().getRealSize(display);
+        int[] position = new int[2];
+        view.getLocationOnScreen(position);
+        int overlap = Math.min(navBottom, Math.max(0,
+                position[1] + view.getHeight() - (display.y - navBottom)));
+        int padding = dp(2) + overlap;
+        if (view.getPaddingBottom() != padding) {
+            view.setPadding(view.getPaddingLeft(), view.getPaddingTop(), view.getPaddingRight(),
+                    padding);
+        }
     }
 
     private void configureGlass() {
