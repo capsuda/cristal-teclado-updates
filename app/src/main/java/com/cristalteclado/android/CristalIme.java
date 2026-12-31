@@ -62,6 +62,9 @@ public final class CristalIme extends InputMethodService {
                 if (Ui.THEME.equals(key)) {
                     configureGlass();
                     render();
+                } else if (Ui.KEY_HEIGHT.equals(key)) {
+                    closePopup();
+                    render();
                 }
             };
     private Layer layer = Layer.LETTERS;
@@ -123,6 +126,7 @@ public final class CristalIme extends InputMethodService {
 
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
+        UpdateChannel.refreshProfile(this);
         if (!restarting) {
             int kind = info.inputType & InputType.TYPE_MASK_CLASS;
             layer = kind == InputType.TYPE_CLASS_NUMBER || kind == InputType.TYPE_CLASS_PHONE
@@ -737,7 +741,10 @@ public final class CristalIme extends InputMethodService {
                 || configuration.screenHeightDp < 420;
     }
 
-    private int rowHeight() { return compact() ? 38 : 48; }
+    private int rowHeight() {
+        int height = Ui.keyHeight(this);
+        return compact() ? Math.max(34, height - 2) : height + 8;
+    }
     private int dp(int value) { return Ui.dp(this, value); }
     private int ink() { return Ui.dark(this) ? 0xfff8f8fa : 0xff18181b; }
     private int muted() { return Ui.dark(this) ? 0xffe4e4e8 : 0xff414147; }

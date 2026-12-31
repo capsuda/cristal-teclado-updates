@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canal privado de Cristal Teclado</title>
+<style>
+  :root { color-scheme: dark; font: 1rem/1.5 system-ui, sans-serif; }
+  body { margin: 0; padding: 1.5rem; background: #25232c; color: #f7f6f8; }
+  main { margin: 3rem auto; max-width: 33rem; }
+  h1 { line-height: 1.2; }
+  section { margin-top: 1.8rem; }
+  a.button { display: inline-block; border-radius: .7rem; padding: .65rem 1rem;
+    background: #c9d8f7; color: #202c46; font-weight: 600; text-decoration: none; }
+  a:focus-visible { outline: .2rem solid white; outline-offset: .2rem; }
+</style>
+<main>
+  <h1>Cristal Teclado</h1>
+  <p id="status" role="status">Consultando el canal privado…</p>
+  <section id="release" hidden>
+    <h2>Actualización</h2>
+    <a class="button" id="download" download>Descargar APK</a>
+    <p>Abre <strong>Actualizaciones</strong> en Cristal Teclado y toca <strong>Instalar una APK descargada</strong>.</p>
+  </section>
+  <section id="profile" hidden>
+    <h2>Altura de las teclas</h2>
+    <a class="button" id="apply">Aplicar altura</a>
+  </section>
+</main>
+<script>
+  const status = document.querySelector('#status');
+
+  function showHeight(value) {
+    if (!Number.isInteger(value) || value < 32 || value > 54) return;
+    const link = document.querySelector('#apply');
+    link.href = 'cristal-teclado://ajustes?altura=' + value;
+    link.textContent = 'Aplicar ' + value + ' dp';
+    document.querySelector('#profile').hidden = false;
+  }
+
+  const requestedHeight = new URLSearchParams(location.search).get('altura');
+  if (requestedHeight !== null && /^[0-9]{2}$/.test(requestedHeight)) {
+    showHeight(Number(requestedHeight));
+  }
+
+  async function loadChannel() {
+    try {
+      const response = await fetch('cristal-feed.json', {cache: 'no-store'});
+      if (!response.ok) throw new Error('Canal inaccesible');
+      const feed = await response.json();
+      if (feed.release) {
+        const url = new URL(feed.release.apkUrl, location.href);
+        if (url.protocol === 'https:' && !url.username && !url.password) {
+          const link = document.querySelector('#download');
+          link.href = url.href;
+          link.textContent = 'Descargar ' + feed.release.versionName;
+          document.querySelector('#release').hidden = false;
+        }
+      }
+      if (requestedHeight === null) showHeight(feed.profile?.keyHeightDp);
+      status.hidden = true;
+    } catch {
+      status.textContent = 'El canal privado no está disponible en este momento.';
+    }
+  }
+  loadChannel();
+</script>
+</html>

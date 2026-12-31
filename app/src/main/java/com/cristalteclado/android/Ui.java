@@ -12,6 +12,19 @@ import android.widget.TextView;
 
 final class Ui {
     static final String THEME = "theme";
+    static final String KEY_HEIGHT = "key_height_dp";
+    static final int DEFAULT_HEIGHT = 40;
+    static final int MIN_HEIGHT = 32;
+    static final int MAX_HEIGHT = 54;
+
+    static boolean validHeight(int height) {
+        return height >= MIN_HEIGHT && height <= MAX_HEIGHT;
+    }
+
+    static int keyHeight(Context context) {
+        int height = settings(context).getInt(KEY_HEIGHT, DEFAULT_HEIGHT);
+        return validHeight(height) ? height : DEFAULT_HEIGHT;
+    }
 
     static SharedPreferences settings(Context context) {
         return context.getSharedPreferences("cristal", Context.MODE_PRIVATE);

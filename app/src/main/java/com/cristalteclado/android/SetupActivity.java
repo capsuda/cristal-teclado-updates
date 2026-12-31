@@ -24,6 +24,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 public final class SetupActivity extends Activity {
@@ -104,6 +105,9 @@ public final class SetupActivity extends Activity {
         test.setPadding(dp(16), dp(13), dp(16), dp(13));
         test.setBackground(Ui.surface(this, 0xa0292831, 18, 0x66d8d7e4));
         add(content, test, 17, dp(79));
+        add(content, action("Altura de teclas", false, this::chooseHeight), 14, dp(44));
+        add(content, action("Actualizaciones", false,
+                () -> startActivity(new Intent(this, UpdatesActivity.class))), 8, dp(44));
         centering.requestFocus();
         setContentView(root);
         refresh();
@@ -112,6 +116,7 @@ public final class SetupActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         if (status != null) refresh();
+        UpdateChannel.refreshProfile(this);
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -147,6 +152,36 @@ public final class SetupActivity extends Activity {
                             refresh();
                         })
                 .setNegativeButton("Cerrar", null)
+                .show();
+    }
+
+    private void chooseHeight() {
+        int current = Ui.keyHeight(this);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(24), dp(8), dp(24), 0);
+        TextView value = Ui.label(this, current + " dp", 16, WHITE);
+        panel.addView(value);
+        SeekBar height = new SeekBar(this);
+        height.setContentDescription("Altura de las teclas");
+        height.setMax(Ui.MAX_HEIGHT - Ui.MIN_HEIGHT);
+        height.setProgress(current - Ui.MIN_HEIGHT);
+        height.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                value.setText((Ui.MIN_HEIGHT + progress) + " dp");
+            }
+
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        panel.addView(height);
+        new AlertDialog.Builder(this).setTitle("Altura de teclas")
+                .setView(panel)
+                .setPositiveButton("Aplicar", (dialog, button) -> Ui.settings(this).edit()
+                        .putInt(Ui.KEY_HEIGHT, Ui.MIN_HEIGHT + height.getProgress()).apply())
+                .setNeutralButton("Restablecer", (dialog, button) -> Ui.settings(this).edit()
+                        .putInt(Ui.KEY_HEIGHT, Ui.DEFAULT_HEIGHT).apply())
+                .setNegativeButton("Cancelar", null)
                 .show();
     }
 
