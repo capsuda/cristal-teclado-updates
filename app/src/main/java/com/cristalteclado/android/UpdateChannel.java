@@ -18,28 +18,23 @@ import java.util.concurrent.Executors;
 import javax.net.ssl.HttpsURLConnection;
 
 final class UpdateChannel {
-    private static final String SOURCE = "update_source";
+    private static final String FEED_URL =
+            "https://github.com/capsuda/cristal-teclado-updates/releases/latest/download/latest.json";
     private static final String PROFILE_REVISION = "profile_revision";
     private static final long PROFILE_INTERVAL_MS = 300_000;
     private static long nextProfileCheck;
     static final int MAX_APK_SIZE = 80 * 1024 * 1024;
     static final ExecutorService IO = Executors.newSingleThreadExecutor();
 
-    static String source(Context context) {
-        return Ui.settings(context).getString(SOURCE, context.getString(R.string.default_feed));
-    }
-
-    static synchronized void setSource(Context context, String source) {
-        if (source.equals(source(context))) return;
-        Ui.settings(context).edit().putString(SOURCE, source).remove(PROFILE_REVISION).apply();
-        nextProfileCheck = 0;
+    static JSONObject readFeed() throws IOException, JSONException {
+        return read(FEED_URL);
     }
 
     static URL secureUrl(String address) throws IOException {
         URL url = new URL(address);
         if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getHost().isEmpty()
                 || url.getUserInfo() != null || url.getRef() != null) {
-            throw new IOException("Introduce un enlace HTTPS válido.");
+            throw new IOException("El servidor devolvió un enlace HTTPS inválido.");
         }
         return url;
     }
@@ -61,7 +56,7 @@ final class UpdateChannel {
                     continue;
                 }
                 if (status == 401 || status == 403) {
-                    throw new IOException("La fuente exige acceso. Usa un enlace accesible desde la app.");
+                    throw new IOException("No se pudo acceder al servidor de actualizaciones.");
                 }
                 throw new IOException("La fuente respondió con el código " + status + ".");
             } catch (IOException | RuntimeException error) {
@@ -72,7 +67,7 @@ final class UpdateChannel {
         throw new IOException("El enlace tiene demasiadas redirecciones.");
     }
 
-    static JSONObject read(String source) throws IOException, JSONException {
+    private static JSONObject read(String source) throws IOException, JSONException {
         HttpsURLConnection connection = open(secureUrl(source));
         try (InputStream stream = connection.getInputStream();
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
@@ -88,15 +83,15 @@ final class UpdateChannel {
         }
     }
 
-    static boolean syncProfile(Context context, String source, JSONObject feed)
+    static boolean syncProfile(Context context, JSONObject feed)
             throws IOException, JSONException {
         JSONObject config = feed.has("profileUrl") ? read(feed.getString("profileUrl")) : feed;
-        return applyProfile(context, source, config);
+        return applyProfile(context, config);
     }
 
-    private static synchronized boolean applyProfile(Context context, String source, JSONObject feed)
+    private static synchronized boolean applyProfile(Context context, JSONObject feed)
             throws JSONException {
-        if (!source.equals(source(context)) || !feed.has("profile")) return false;
+        if (!feed.has("profile")) return false;
         JSONObject profile = feed.getJSONObject("profile");
         long revision = profile.getLong("revision");
         SharedPreferences prefs = Ui.settings(context);
@@ -125,14 +120,13 @@ final class UpdateChannel {
     }
 
     static synchronized void refreshProfile(Context context) {
-        String source = source(context);
         long now = SystemClock.elapsedRealtime();
-        if (source.isEmpty() || now < nextProfileCheck) return;
+        if (now < nextProfileCheck) return;
         nextProfileCheck = now + PROFILE_INTERVAL_MS;
         Context app = context.getApplicationContext();
         IO.execute(() -> {
             try {
-                syncProfile(app, source, read(source));
+                syncProfile(app, readFeed());
             } catch (IOException | JSONException ignored) {
                 // Keep the last valid height when the update server is unavailable.
             }

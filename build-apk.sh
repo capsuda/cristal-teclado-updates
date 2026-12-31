@@ -11,26 +11,10 @@ build="build"
 dist="dist"
 
 mkdir -p "$build" "$dist"
-rm -rf "$build/classes" "$build/dex" "$build/resources"
+rm -rf "$build/classes" "$build/dex" "$build/generated" "$build/resources"
 mkdir -p "$build/classes" "$build/dex" "$build/generated"
 
-mkdir -p "$build/resources"
-cp -a "$src/res/." "$build/resources/"
-python3 - "$build/resources/values/channel.xml" <<'PYTHON'
-import os
-import sys
-from xml.etree.ElementTree import Element, SubElement, ElementTree
-
-root = Element("resources")
-for name, variable in (("private_channel", "CRISTAL_PRIVATE_CHANNEL"),
-                       ("default_feed", "CRISTAL_DEFAULT_FEED")):
-    item = SubElement(root, "string", name=name, translatable="false")
-    default = ("https://github.com/capsuda/cristal-teclado-updates/releases/latest/download/latest.json"
-               if name == "default_feed" else "")
-    item.text = os.environ.get(variable, default)
-ElementTree(root).write(sys.argv[1], encoding="utf-8")
-PYTHON
-"$tools/aapt2" compile --dir "$build/resources" -o "$build/resources.zip"
+"$tools/aapt2" compile --dir "$src/res" -o "$build/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest "$src/AndroidManifest.xml" \
     --java "$build/generated" -A "$src/assets" -R "$build/resources.zip" --auto-add-overlay -o "$build/resources.apk"
 
@@ -64,5 +48,5 @@ if [[ ! -s "$keystore" ]]; then
         -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Cristal Teclado Debug"
 fi
 "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$key_alias" --ks-pass env:CRISTAL_KEYSTORE_PASSWORD \
-    --out "$dist/cristal-teclado-0.1.8.apk" "$build/aligned.apk"
-"$tools/apksigner" verify --verbose "$dist/cristal-teclado-0.1.8.apk"
+    --out "$dist/cristal-teclado-0.1.9.apk" "$build/aligned.apk"
+"$tools/apksigner" verify --verbose "$dist/cristal-teclado-0.1.9.apk"

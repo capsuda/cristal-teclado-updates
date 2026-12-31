@@ -50,14 +50,6 @@ final class UpdateApk {
         }
     }
 
-    static PackageInfo importApk(Context context, Uri uri)
-            throws IOException, PackageManager.NameNotFoundException {
-        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-            if (input == null) throw new IOException("No se pudo abrir el archivo.");
-            return copyAndVerify(context, input, null, 0);
-        }
-    }
-
     private static PackageInfo copyAndVerify(Context context, InputStream input, String expectedSha,
             long expectedVersion) throws IOException, PackageManager.NameNotFoundException {
         File staging = File.createTempFile("update-", ".apk", context.getCacheDir());
@@ -80,11 +72,11 @@ final class UpdateApk {
                     output.write(buffer, 0, count);
                 }
             }
-            if (expectedSha != null && !hex(digest.digest()).equalsIgnoreCase(expectedSha)) {
+            if (!hex(digest.digest()).equalsIgnoreCase(expectedSha)) {
                 throw new IOException("La descarga no coincide con la huella del índice.");
             }
             PackageInfo candidate = verify(context, staging);
-            if (expectedVersion != 0 && version(candidate) != expectedVersion) {
+            if (version(candidate) != expectedVersion) {
                 throw new IOException("La APK no coincide con la versión anunciada.");
             }
             if (!staging.renameTo(file(context))) throw new IOException("No se pudo guardar la APK.");
