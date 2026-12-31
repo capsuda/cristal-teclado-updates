@@ -29,9 +29,9 @@ El índice `cristal-feed.json` puede incluir un bloque `release`, un bloque `pro
 ```json
 {
   "release": {
-    "versionCode": 8,
-    "versionName": "0.1.7",
-    "apkUrl": "https://ejemplo.com/cristal-teclado-0.1.7.apk",
+    "versionCode": 9,
+    "versionName": "0.1.8",
+    "apkUrl": "https://ejemplo.com/cristal-teclado-0.1.8.apk",
     "sha256": "huella SHA-256 de la APK en hexadecimal"
   },
   "profile": {
@@ -43,6 +43,16 @@ El índice `cristal-feed.json` puede incluir un bloque `release`, un bloque `pro
 
 Para cambiar la altura desde el canal, aumenta `profile.revision` y ajusta `keyHeightDp`. Para publicar una compilación, sube primero la APK firmada y actualiza después el índice con su versión, URL y huella. `CRISTAL_PRIVATE_CHANNEL` permite incluir la URL de la página privada en la compilación. `CRISTAL_DEFAULT_FEED` permite incluir una fuente HTTPS predeterminada que no requiera inicio de sesión.
 
+## Canal de GitHub
+
+El repositorio público `capsuda/cristal-teclado-updates` sirve las APK y el índice `latest.json` en GitHub Releases. Desde la versión 0.1.8, ese índice es la fuente predeterminada. La versión 0.1.7 admite el mismo enlace en **Actualizaciones → Configurar fuente HTTPS**.
+
+```text
+https://github.com/capsuda/cristal-teclado-updates/releases/latest/download/latest.json
+```
+
+Una vez compilada la APK con la misma clave, publícala con `tools/publish-github-release.sh dist/cristal-teclado-0.1.8.apk`. El comando usa GitHub CLI autenticado, genera el índice a partir de la APK y publica la versión después de subir ambos archivos. Si la versión anterior tiene un perfil de altura, lo incorpora al nuevo índice.
+
 ## Compilar
 
 Usa un JDK 17 o posterior, Python 3, Android SDK Platform 35 y Android Build Tools 35.0.0. Configura `ANDROID_HOME` con la ruta del SDK. Si las herramientas están en otra carpeta, indícala con `ANDROID_BUILD_TOOLS`.
@@ -51,4 +61,4 @@ Usa un JDK 17 o posterior, Python 3, Android SDK Platform 35 y Android Build Too
 ./build-apk.sh
 ```
 
-La APK de prueba firmada queda en `dist/cristal-teclado-0.1.7.apk`. El script conserva la clave de prueba en `build/cristal-debug.jks` para poder instalar futuras versiones sobre la misma aplicación.
+La APK de prueba firmada queda en `dist/cristal-teclado-0.1.8.apk`. El script conserva la clave de prueba en `build/cristal-debug.jks` para poder instalar futuras versiones sobre la misma aplicación.

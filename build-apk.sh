@@ -25,7 +25,9 @@ root = Element("resources")
 for name, variable in (("private_channel", "CRISTAL_PRIVATE_CHANNEL"),
                        ("default_feed", "CRISTAL_DEFAULT_FEED")):
     item = SubElement(root, "string", name=name, translatable="false")
-    item.text = os.environ.get(variable, "")
+    default = ("https://github.com/capsuda/cristal-teclado-updates/releases/latest/download/latest.json"
+               if name == "default_feed" else "")
+    item.text = os.environ.get(variable, default)
 ElementTree(root).write(sys.argv[1], encoding="utf-8")
 PYTHON
 "$tools/aapt2" compile --dir "$build/resources" -o "$build/resources.zip"
@@ -56,5 +58,5 @@ if [[ ! -s "$keystore" ]]; then
         -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Cristal Teclado Debug"
 fi
 "$tools/apksigner" sign --ks "$keystore" --ks-pass pass:android \
-    --out "$dist/cristal-teclado-0.1.7.apk" "$build/aligned.apk"
-"$tools/apksigner" verify --verbose "$dist/cristal-teclado-0.1.7.apk"
+    --out "$dist/cristal-teclado-0.1.8.apk" "$build/aligned.apk"
+"$tools/apksigner" verify --verbose "$dist/cristal-teclado-0.1.8.apk"
