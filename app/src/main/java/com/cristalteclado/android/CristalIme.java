@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 public final class CristalIme extends InputMethodService {
+    private static final int RECENT_EMOJI_GROUP = -1;
     private static final String[] LIGHT_EMOJI = { "😀", "😘", "😂", "😍", "🥹", "🤣", "😎", "🥳", "😉" };
     private static final String[] DARK_EMOJI = { "😂", "🫣", "🫠", "🥳", "🥹", "☺️" };
 
@@ -387,7 +388,16 @@ public final class CristalIme extends InputMethodService {
             render();
             return;
         }
+        boolean recentSelected = emojiGroup == RECENT_EMOJI_GROUP;
         LinearLayout categories = horizontal();
+        int clockColor = recentSelected ? (Ui.dark(this) ? 0xffafcbff : 0xff1856a4) : muted();
+        View clock = new KeyIcon(this, KeyIcon.Type.RECENT, clockColor, compact() ? 19 : 23);
+        bind(clock, "Emojis recientes", () -> {
+            emojiGroup = RECENT_EMOJI_GROUP;
+            render();
+        });
+        clock.setSelected(recentSelected);
+        addKey(categories, clock, 1);
         for (int index = 0; index < emojiCatalog.groups.size(); index++) {
             EmojiCatalog.Group group = emojiCatalog.groups.get(index);
             int selection = index;
@@ -401,6 +411,35 @@ public final class CristalIme extends InputMethodService {
         }
         addBlock(surface, categories, compact() ? 29 : 36);
 
+        List<EmojiCatalog.Entry> entries;
+        String categoryName;
+        if (recentSelected) {
+            entries = new ArrayList<>();
+            for (String glyph : EmojiRecents.read(Ui.settings(this))) {
+                EmojiCatalog.Entry entry = catalog().get(glyph);
+                if (entry != null) entries.add(entry);
+            }
+            categoryName = "Recientes";
+        } else {
+            EmojiCatalog.Group group = emojiCatalog.groups.get(emojiGroup);
+            entries = group.entries;
+            categoryName = group.name;
+        }
+
+        View content = entries.isEmpty() && recentSelected
+                ? Ui.label(this, "Tus emojis recientes aparecerán aquí.", 14, muted())
+                : emojiGrid(entries);
+        addBlock(surface, content, rowHeight() * 3);
+        LinearLayout actions = rowOn(surface);
+        addKey(actions, textKey("ABC", "Letras", 15, false, true,
+                () -> setLayer(Layer.LETTERS)), 1.25f);
+        TextView category = Ui.label(this, categoryName, 13, muted());
+        category.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        addKey(actions, category, 6);
+        addKey(actions, deleteKey(), 1.25f);
+    }
+
+    private GridView emojiGrid(List<EmojiCatalog.Entry> entries) {
         GridView grid = new GridView(this);
         grid.setNumColumns(GridView.AUTO_FIT);
         grid.setColumnWidth(dp(compact() ? 43 : 42));
@@ -410,9 +449,9 @@ public final class CristalIme extends InputMethodService {
         grid.setPadding(dp(2), dp(2), dp(2), dp(2));
         grid.setVerticalScrollBarEnabled(false);
         grid.setSelector(new ColorDrawable(Color.TRANSPARENT));
-        grid.setAdapter(new EmojiAdapter(emojiCatalog.groups.get(emojiGroup).entries));
+        grid.setAdapter(new EmojiAdapter(entries));
         grid.setOnItemClickListener((parent, view, position, id) ->
-                insert(((EmojiCatalog.Entry) parent.getItemAtPosition(position)).glyph));
+                insertEmoji((EmojiCatalog.Entry) parent.getItemAtPosition(position)));
         grid.setOnItemLongClickListener((parent, view, position, id) -> {
             String glyph = ((EmojiCatalog.Entry) parent.getItemAtPosition(position)).glyph;
             List<EmojiCatalog.Entry> choices = emojiCatalog.variants(glyph);
@@ -420,20 +459,13 @@ public final class CristalIme extends InputMethodService {
             List<String> variants = new ArrayList<>(6);
             variants.add(glyph);
             for (EmojiCatalog.Entry choice : choices) {
-                variants.add(choice.glyph);
+                if (!glyph.equals(choice.glyph)) variants.add(choice.glyph);
                 if (variants.size() == 6) break;
             }
             showAlternatives(view, variants);
             return true;
         });
-        addBlock(surface, grid, rowHeight() * 3);
-        LinearLayout actions = rowOn(surface);
-        addKey(actions, textKey("ABC", "Letras", 15, false, true,
-                () -> setLayer(Layer.LETTERS)), 1.25f);
-        TextView category = Ui.label(this, emojiCatalog.groups.get(emojiGroup).name, 13, muted());
-        category.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        addKey(actions, category, 6);
-        addKey(actions, deleteKey(), 1.25f);
+        return grid;
     }
 
     private final class EmojiAdapter extends BaseAdapter {
@@ -466,11 +498,12 @@ public final class CristalIme extends InputMethodService {
                 13, Color.TRANSPARENT));
         int size = dp(39);
         for (String value : options) {
+            EmojiCatalog.Entry entry = layer == Layer.EMOJI ? catalog().get(value) : null;
             Runnable choose = () -> {
                 closePopup();
-                insert(value);
+                if (entry == null) insert(value);
+                else insertEmoji(entry);
             };
-            EmojiCatalog.Entry entry = layer == Layer.EMOJI ? catalog().get(value) : null;
             View key;
             if (entry == null) {
                 key = textKey(value, value, 21, false, false, choose);
@@ -571,15 +604,28 @@ public final class CristalIme extends InputMethodService {
         }
     }
 
-    private void insert(String value) {
+    private void insertEmoji(EmojiCatalog.Entry entry) {
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (!insert(entry.glyph) || info == null || sensitive(info)
+                || (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) {
+            return;
+        }
+        if (EmojiRecents.remember(Ui.settings(this), entry.glyph)
+                && layer == Layer.EMOJI && emojiGroup == RECENT_EMOJI_GROUP) {
+            render();
+        }
+    }
+
+    private boolean insert(String value) {
         InputConnection connection = getCurrentInputConnection();
-        if (connection == null) return;
+        if (connection == null) return false;
+        boolean accepted = true;
         if (value.length() == 1 && (value.charAt(0) == '\n'
                 || getCurrentInputEditorInfo() != null
                 && getCurrentInputEditorInfo().inputType == InputType.TYPE_NULL)) {
             sendKeyChar(value.charAt(0));
         } else {
-            connection.commitText(value, 1);
+            accepted = connection.commitText(value, 1);
         }
         lastShiftTap = 0;
         manualLower = false;
@@ -588,6 +634,7 @@ public final class CristalIme extends InputMethodService {
             if (body != null && body.getParent() == surface) renderKeys();
         }
         refreshTyping();
+        return accepted;
     }
 
     private void enter() {
@@ -648,7 +695,7 @@ public final class CristalIme extends InputMethodService {
                 EmojiCatalog.Entry entry = catalog().get(glyph);
                 if (entry == null) continue;
                 EmojiArt emoji = emojiArt(entry, compact() ? 23 : 31);
-                bind(emoji, entry.description, () -> insert(entry.glyph));
+                bind(emoji, entry.description, () -> insertEmoji(entry));
                 strip.addView(emoji, new LinearLayout.LayoutParams(0, -1, 1));
             }
             return;

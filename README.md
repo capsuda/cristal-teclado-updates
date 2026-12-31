@@ -9,7 +9,7 @@ Teclado de Android en español con un panel translúcido, temas claro y oscuro, 
 3. Vuelve a la app, elige **Cristal Teclado** y toca el campo de prueba.
 4. Ajusta el tema en **Apariencia**. Mantén pulsada una vocal para ver sus tildes y toca la cara sonriente para abrir los emojis.
 
-El desenfoque de las ventanas está disponible desde Android 12 en dispositivos compatibles, siempre que el sistema lo habilite. La translucidez deja ver el contenido que la app sitúa detrás del teclado. Ambos temas muestran los accesos a emojis sobre las teclas. La franja debajo de las teclas reserva espacio para los botones de Android. En los ajustes de Cristal Teclado, **Coma y punto junto al espacio** añade esos dos signos al teclado de letras. Mientras escribes, aparecen sugerencias en español cuando hay coincidencias. El teclado inserta texto Unicode y la aplicación receptora dibuja los emojis con su propia fuente. El teclado no guarda el texto tecleado. Cristal Teclado consulta su canal oficial de GitHub para actualizaciones y ajustes.
+El desenfoque de las ventanas está disponible desde Android 12 en dispositivos compatibles, siempre que el sistema lo habilite. La translucidez deja ver el contenido que la app sitúa detrás del teclado. Ambos temas muestran los accesos a emojis sobre las teclas. La franja debajo de las teclas reserva espacio para los botones de Android. En los ajustes de Cristal Teclado, **Coma y punto junto al espacio** añade esos dos signos al teclado de letras. Mientras escribes, aparecen sugerencias en español cuando hay coincidencias. El teclado inserta texto Unicode y la aplicación receptora dibuja los emojis con su propia fuente. La pestaña del reloj muestra los últimos emojis elegidos en este dispositivo. El teclado guarda solo esa lista local de accesos recientes. Cristal Teclado consulta su canal oficial de GitHub para actualizaciones y ajustes.
 
 ## Recursos de emojis
 
@@ -20,7 +20,7 @@ Las licencias se incluyen en la APK. `tools/build-emoji-assets.py` extrae los gl
 
 ## Actualizaciones y ajustes
 
-Instala manualmente la versión 0.1.9 si vienes de una versión anterior. Para las siguientes versiones, abre **Actualizaciones** y toca **Buscar actualización**. La app consulta GitHub y, si hay una versión más reciente, descarga y verifica la APK y abre el instalador de Android. Android muestra la confirmación de instalación. La APK de actualización debe tener el mismo paquete y firma que la instalada, y un código de versión mayor.
+Si vienes de una versión anterior a la 0.1.9, instala manualmente la APK más reciente. Para las siguientes versiones, abre **Actualizaciones** y toca **Buscar actualización**. La app consulta GitHub y, si hay una versión más reciente, descarga y verifica la APK y abre el instalador de Android. Android muestra la confirmación de instalación. La APK de actualización debe tener el mismo paquete y firma que la instalada, y un código de versión mayor.
 
 **Altura de teclas** permite cambiar la altura visible de 32 a 54 dp. El valor original es 40 dp. También puedes abrir un enlace de ajuste como `cristal.html?altura=42` para confirmar ese valor en la app.
 
@@ -32,7 +32,7 @@ El repositorio público `capsuda/cristal-teclado-updates` sirve las APK y el ín
 https://github.com/capsuda/cristal-teclado-updates/releases/latest/download/latest.json
 ```
 
-Una vez compilada la APK con la misma clave, publícala con `tools/publish-github-release.sh dist/cristal-teclado-0.1.9.apk`. El comando usa GitHub CLI autenticado, genera el índice a partir de la APK y ejecuta el flujo **Publish Android release**. GitHub Actions sube la APK y el índice a Releases y publica la versión tras verificar la huella. Cuando finalice correctamente, se puede borrar la rama temporal `release-staging/v0.1.9`.
+Una vez compilada la APK con la misma clave, publícala con `tools/publish-github-release.sh dist/cristal-teclado-0.1.10.apk`. El comando usa GitHub CLI autenticado, genera el índice a partir de la APK y ejecuta el flujo **Publish Android release**. GitHub Actions sube la APK y el índice a Releases y publica la versión tras verificar la huella. Cuando finalice correctamente, se puede borrar la rama temporal `release-staging/v0.1.10`.
 
 El índice apunta a `ui-config.json` en la rama predeterminada del repositorio. Ese archivo empieza vacío para conservar los ajustes locales. Para enviar un cambio sin recompilar, edita el archivo y aumenta el número de revisión. Puedes omitir cualquiera de los ajustes. La app aplica revisiones nuevas al abrirse, al volver a mostrar el teclado o al pulsar **Buscar actualización**. Las consultas automáticas están separadas por un mínimo de cinco minutos.
 
@@ -54,7 +54,7 @@ Usa un JDK 17 o posterior, Python 3, Android SDK Platform 35 y Android Build Too
 ./build-apk.sh
 ```
 
-La APK de prueba firmada queda en `dist/cristal-teclado-0.1.9.apk`. El script conserva la clave de prueba en `build/cristal-debug.jks` para poder instalar futuras versiones sobre la misma aplicación.
+La APK de prueba firmada queda en `dist/cristal-teclado-0.1.10.apk`. El script conserva la clave de prueba en `build/cristal-debug.jks` para poder instalar futuras versiones sobre la misma aplicación.
 
 Para trabajar desde otro equipo, clona `https://github.com/capsuda/cristal-teclado-updates.git`. Para firmar una actualización con la clave existente, define `CRISTAL_KEYSTORE` con la ruta a tu copia privada del almacén y configura `CRISTAL_KEYSTORE_PASSWORD` en tu entorno. `CRISTAL_KEY_ALIAS` permite seleccionar el alias. Conserva el almacén de firma fuera del repositorio.
 
