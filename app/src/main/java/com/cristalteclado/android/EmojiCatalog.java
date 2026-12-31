@@ -1,32 +1,44 @@
 package com.cristalteclado.android;
 
 import android.content.Context;
-import android.graphics.Paint;
-import android.graphics.Typeface;
+import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.util.Log;
+import android.util.LruCache;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 final class EmojiCatalog {
     private static final String[] ICONS = { "😀", "👋", "🐱", "🍉", "🚲", "⚽", "💡", "💜", "🏁" };
-    final Typeface typeface;
+    private static final int CELL = 72;
+    private static final int COLUMNS = 10;
+    private static final int PAGE_SIZE = COLUMNS * COLUMNS;
+
     final List<Group> groups = new ArrayList<>();
-    private final Map<String, List<Entry>> variants = new LinkedHashMap<>();
+    private final Map<String, Entry> entries = new HashMap<>();
+    private final Map<String, List<Entry>> variants = new HashMap<>();
+    private final AssetManager assets;
+    private final LruCache<Integer, Bitmap> pages = new LruCache<>(3);
+    private final LruCache<Integer, Bitmap> pictures = new LruCache<>(96);
 
     static final class Entry {
         final String glyph;
         final String description;
+        final int index;
 
-        Entry(String glyph, String description) {
+        Entry(String glyph, String description, int index) {
             this.glyph = glyph;
             this.description = description;
+            this.index = index;
         }
     }
 
@@ -42,11 +54,9 @@ final class EmojiCatalog {
     }
 
     EmojiCatalog(Context context) {
-        typeface = loadTypeface(context);
-        Paint font = new Paint();
-        font.setTypeface(typeface);
+        assets = context.getAssets();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                context.getAssets().open("emoji.tsv"), StandardCharsets.UTF_8))) {
+                assets.open("emoji.tsv"), StandardCharsets.UTF_8))) {
             Group group = null;
             String line;
             while ((line = reader.readLine()) != null) {
@@ -54,21 +64,18 @@ final class EmojiCatalog {
                     group = new Group(line.substring(1, line.length() - 1), ICONS[groups.size()]);
                     groups.add(group);
                 } else if (group != null) {
-                    int tab = line.indexOf('\t');
-                    if (tab < 1) continue;
-                    String glyph = line.substring(0, tab);
-                    if (!font.hasGlyph(glyph)) continue;
-                    Entry entry = new Entry(glyph, line.substring(tab + 1));
-                    String base = withoutTones(glyph);
-                    if (!containsTone(glyph)) {
-                        group.entries.add(entry);
+                    int first = line.indexOf('\t');
+                    int last = line.lastIndexOf('\t');
+                    if (first < 1 || last <= first) continue;
+                    String glyph = line.substring(0, first);
+                    Entry entry = new Entry(glyph, line.substring(first + 1, last),
+                            Integer.parseInt(line.substring(last + 1)));
+                    entries.put(glyph, entry);
+                    if (containsTone(glyph)) {
+                        variants.computeIfAbsent(withoutTones(glyph), key -> new ArrayList<>())
+                                .add(entry);
                     } else {
-                        List<Entry> tones = variants.get(base);
-                        if (tones == null) {
-                            tones = new ArrayList<>();
-                            variants.put(base, tones);
-                        }
-                        tones.add(entry);
+                        group.entries.add(entry);
                     }
                 }
             }
@@ -77,13 +84,31 @@ final class EmojiCatalog {
         }
     }
 
-    private static Typeface loadTypeface(Context context) {
-        try {
-            return Typeface.createFromAsset(context.getAssets(), "NotoColorEmoji.ttf");
-        } catch (RuntimeException error) {
-            Log.w("Cristal", "Se usará la fuente de emojis del dispositivo", error);
-            return Typeface.DEFAULT;
+    Entry get(String glyph) {
+        return entries.get(glyph);
+    }
+
+    Bitmap picture(Entry entry) {
+        Bitmap cached = pictures.get(entry.index);
+        if (cached != null) return cached;
+
+        int pageNumber = entry.index / PAGE_SIZE;
+        Bitmap page = pages.get(pageNumber);
+        if (page == null) {
+            try (InputStream input = assets.open("emoji-" + pageNumber + ".webp")) {
+                page = BitmapFactory.decodeStream(input);
+            } catch (IOException error) {
+                Log.e("Cristal", "No se pudo leer la hoja de emojis", error);
+            }
+            if (page == null) return null;
+            pages.put(pageNumber, page);
         }
+
+        int cell = entry.index % PAGE_SIZE;
+        Bitmap image = Bitmap.createBitmap(page, (cell % COLUMNS) * CELL,
+                (cell / COLUMNS) * CELL, CELL, CELL);
+        pictures.put(entry.index, image);
+        return image;
     }
 
     List<Entry> variants(String glyph) {

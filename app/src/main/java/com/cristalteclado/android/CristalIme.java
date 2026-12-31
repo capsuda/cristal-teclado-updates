@@ -38,6 +38,9 @@ import java.util.List;
 import java.util.function.Consumer;
 
 public final class CristalIme extends InputMethodService {
+    private static final String[] LIGHT_EMOJI = { "😀", "😘", "😂", "😍", "🥹", "🤣", "😎", "🥳", "😉" };
+    private static final String[] DARK_EMOJI = { "😂", "🫣", "🫠", "🥳", "🥹", "☺️" };
+
     private enum Layer { LETTERS, NUMBERS, SYMBOLS, EMOJI }
     private enum Shift { LOWER, UPPER, LOCKED }
 
@@ -68,7 +71,8 @@ public final class CristalIme extends InputMethodService {
     private int emojiGroup;
     private EmojiCatalog emojiCatalog;
     private LinearLayout surface;
-    private LinearLayout suggestions;
+    private LinearLayout strip;
+    private List<String> visibleSuggestions;
     private LinearLayout body;
     private PopupWindow popup;
 
@@ -166,11 +170,11 @@ public final class CristalIme extends InputMethodService {
     private void configureGlass() {
         Window window = getWindow().getWindow();
         boolean night = Ui.dark(this);
-        int color = night ? 0xff171719 : 0xffe6e3e4;
-        int opacity = blurAvailable ? (night ? 166 : 156) : (night ? 208 : 210);
+        int color = night ? 0xff29292c : 0xffd6d9e0;
+        int opacity = blurAvailable ? (night ? 198 : 202) : (night ? 223 : 230);
         window.setBackgroundDrawable(Ui.surface(this, Ui.tint(color, opacity), 24,
                 Color.TRANSPARENT));
-        window.setNavigationBarColor(night ? 0xff242426 : 0xffdfdddf);
+        window.setNavigationBarColor(night ? 0xff29292c : 0xffd4d7df);
         View decor = window.getDecorView();
         int flags = decor.getSystemUiVisibility();
         decor.setSystemUiVisibility(night
@@ -184,18 +188,25 @@ public final class CristalIme extends InputMethodService {
     private void render() {
         if (surface == null) return;
         surface.removeAllViews();
-        if (layer == Layer.EMOJI) {
-            renderEmojis();
-        } else {
-            suggestions = horizontal();
-            addBlock(surface, suggestions, compact() ? 29 : 36);
+        strip = null;
+        visibleSuggestions = null;
+        boolean lettersVisible = layer != Layer.EMOJI;
+        boolean showStrip = lettersVisible && allowsEmoji();
+        boolean darkStrip = showStrip && Ui.dark(this);
+        if (lettersVisible) {
+            if (showStrip && !darkStrip) {
+                strip = horizontal();
+                addBlock(surface, strip, compact() ? 32 : 40);
+            }
             body = new LinearLayout(this);
             body.setOrientation(LinearLayout.VERTICAL);
             surface.addView(body, new LinearLayout.LayoutParams(-1, -2));
             renderKeys();
-            updateSuggestions();
+        } else {
+            renderEmojis();
         }
-        renderFooter();
+        renderFooter(darkStrip);
+        updateSuggestions();
     }
 
     private void renderKeys() {
@@ -205,13 +216,12 @@ public final class CristalIme extends InputMethodService {
             letters("qwertyuiop");
             letters("asdfghjklñ");
             LinearLayout row = row();
-            row.setPadding(0, 0, 0, 0);
             KeyIcon.Type symbol = switch (shift) {
                 case LOWER -> KeyIcon.Type.SHIFT;
                 case UPPER -> KeyIcon.Type.UPPER;
                 case LOCKED -> KeyIcon.Type.LOCKED;
             };
-            addKey(row, icon(symbol, "Mayúsculas", false, shift != Shift.LOWER,
+            addKey(row, icon(symbol, "Mayúsculas", false, shift == Shift.LOWER,
                     this::toggleShift), 1.24f);
             for (char letter : "zxcvbnm".toCharArray()) addLetter(row, letter);
             addKey(row, deleteKey(), 1.24f);
@@ -231,15 +241,17 @@ public final class CristalIme extends InputMethodService {
         }
 
         LinearLayout row = row();
+        boolean night = Ui.dark(this);
         addKey(row, textKey(letters ? "123" : "ABC", letters ? "Números" : "Letras", 15,
-                false, true, () -> setLayer(letters ? Layer.NUMBERS : Layer.LETTERS)), 1.25f);
-        if (allowsEmoji()) {
-            addKey(row, icon(KeyIcon.Type.EMOJI, "Emojis", false, true,
-                    () -> setLayer(Layer.EMOJI)), 1.08f);
+                false, true, () -> setLayer(letters ? Layer.NUMBERS : Layer.LETTERS)),
+                night ? 2.05f : 1.55f);
+        if (!night && allowsEmoji()) {
+            addKey(row, icon(KeyIcon.Type.EMOJI, "Emojis", false, false,
+                    () -> setLayer(Layer.EMOJI)), 1.0f);
         }
-        addKey(row, textKey("español", "Espacio", 13, false, true,
-                () -> insert(" ")), 4.55f);
-        addKey(row, enterKey(), 1.85f);
+        addKey(row, textKey("espacio", "Espacio", 15, false, false,
+                () -> insert(" ")), night ? 4.65f : 4.25f);
+        addKey(row, enterKey(), night ? 2.05f : 2.0f);
     }
 
     private void letters(String values) {
@@ -323,27 +335,48 @@ public final class CristalIme extends InputMethodService {
                     textKey("Enviar", "Enviar", 13, true, false, this::enter);
             case EditorInfo.IME_ACTION_DONE ->
                     textKey("Listo", "Listo", 13, true, false, this::enter);
-            default -> icon(KeyIcon.Type.RETURN, "Intro", true, false, this::enter);
+            default -> textKey("intro", "Intro", 15, !Ui.dark(this), Ui.dark(this), this::enter);
         };
     }
 
-    private void renderFooter() {
+    private void renderFooter(boolean darkStrip) {
         LinearLayout footer = horizontal();
+        if (darkStrip) {
+            View picker = new KeyIcon(this, KeyIcon.Type.EMOJI, ink(), 24);
+            bind(picker, "Emojis", () -> setLayer(Layer.EMOJI));
+            footer.addView(picker, new LinearLayout.LayoutParams(dp(39), -1));
+            strip = horizontal();
+            footer.addView(strip, new LinearLayout.LayoutParams(0, -1, 1));
+        }
         View switcher = new KeyIcon(this, KeyIcon.Type.KEYBOARD, muted(), 19);
         bind(switcher, "Cambiar teclado", () ->
                 getSystemService(InputMethodManager.class).showInputMethodPicker());
-        footer.addView(switcher, new LinearLayout.LayoutParams(dp(54), -1));
-        View spacer = new View(this);
-        footer.addView(spacer, new LinearLayout.LayoutParams(0, -1, 1));
+        footer.addView(switcher, new LinearLayout.LayoutParams(dp(darkStrip ? 33 : 54), -1));
+        if (!darkStrip) {
+            footer.addView(new View(this), new LinearLayout.LayoutParams(0, -1, 1));
+        }
         View hide = new KeyIcon(this, KeyIcon.Type.HIDE, muted(), 19);
         bind(hide, "Ocultar teclado", () -> requestHideSelf(0));
-        footer.addView(hide, new LinearLayout.LayoutParams(dp(54), -1));
-        addBlock(surface, footer, compact() ? 26 : 34);
+        footer.addView(hide, new LinearLayout.LayoutParams(dp(darkStrip ? 33 : 54), -1));
+        addBlock(surface, footer, darkStrip ? (compact() ? 34 : 43) : (compact() ? 26 : 34));
+    }
+
+    private EmojiCatalog catalog() {
+        if (emojiCatalog == null) emojiCatalog = new EmojiCatalog(this);
+        return emojiCatalog;
+    }
+
+    private EmojiArt emojiArt(EmojiCatalog.Entry entry, int size) {
+        EmojiArt view = new EmojiArt(this, size);
+        if (entry != null) {
+            view.show(catalog().picture(entry));
+            view.setContentDescription(entry.description);
+        }
+        return view;
     }
 
     private void renderEmojis() {
-        if (emojiCatalog == null) emojiCatalog = new EmojiCatalog(this);
-        if (emojiCatalog.groups.isEmpty()) {
+        if (catalog().groups.isEmpty()) {
             layer = Layer.LETTERS;
             render();
             return;
@@ -352,11 +385,11 @@ public final class CristalIme extends InputMethodService {
         for (int index = 0; index < emojiCatalog.groups.size(); index++) {
             EmojiCatalog.Group group = emojiCatalog.groups.get(index);
             int selection = index;
-            TextView tab = textKey(group.icon, group.name, 16, false, index == emojiGroup, () -> {
+            EmojiArt tab = emojiArt(catalog().get(group.icon), compact() ? 19 : 23);
+            style(tab, group.name, false, index == emojiGroup, () -> {
                 emojiGroup = selection;
                 render();
             });
-            tab.setTypeface(emojiCatalog.typeface);
             tab.setSelected(index == emojiGroup);
             addKey(categories, tab, 1);
         }
@@ -409,12 +442,11 @@ public final class CristalIme extends InputMethodService {
         @Override public long getItemId(int position) { return position; }
 
         @Override public View getView(int position, View recycled, ViewGroup parent) {
-            TextView item = recycled == null ? Ui.label(CristalIme.this, "", 25, ink())
-                    : (TextView) recycled;
+            EmojiArt item = recycled == null ? new EmojiArt(CristalIme.this, compact() ? 26 : 33)
+                    : (EmojiArt) recycled;
             item.setLayoutParams(new GridView.LayoutParams(-1, dp(compact() ? 34 : 43)));
             EmojiCatalog.Entry entry = getItem(position);
-            item.setTypeface(emojiCatalog.typeface);
-            item.setText(entry.glyph);
+            item.show(catalog().picture(entry));
             item.setContentDescription(entry.description);
             return item;
         }
@@ -428,11 +460,18 @@ public final class CristalIme extends InputMethodService {
                 13, Color.TRANSPARENT));
         int size = dp(39);
         for (String value : options) {
-            TextView key = textKey(value, value, 21, false, false, () -> {
+            Runnable choose = () -> {
                 closePopup();
                 insert(value);
-            });
-            if (layer == Layer.EMOJI) key.setTypeface(emojiCatalog.typeface);
+            };
+            EmojiCatalog.Entry entry = layer == Layer.EMOJI ? catalog().get(value) : null;
+            View key;
+            if (entry == null) {
+                key = textKey(value, value, 21, false, false, choose);
+            } else {
+                key = emojiArt(entry, 27);
+                style(key, entry.description, false, false, choose);
+            }
             tray.addView(key, new LinearLayout.LayoutParams(size, dp(40)));
         }
         int width = size * options.size() + dp(8);
@@ -588,32 +627,38 @@ public final class CristalIme extends InputMethodService {
     }
 
     private void updateSuggestions() {
-        if (suggestions == null || suggestions.getParent() != surface) return;
-        suggestions.removeAllViews();
+        if (strip == null) return;
         InputConnection connection = getCurrentInputConnection();
-        List<String> values = layer == Layer.LETTERS && connection != null && suggestionsAllowed()
-                ? SpanishWords.suggest(currentPrefix(connection)) : Collections.emptyList();
+        String prefix = layer == Layer.LETTERS && connection != null && suggestionsAllowed()
+                ? currentPrefix(connection) : "";
+        List<String> values = prefix.isEmpty()
+                ? Collections.emptyList() : SpanishWords.suggest(prefix);
+        if (values.equals(visibleSuggestions)) return;
+        visibleSuggestions = values;
+        strip.removeAllViews();
         if (values.isEmpty()) {
-            View line = new View(this);
-            line.setBackground(Ui.surface(this,
-                    Ui.dark(this) ? 0x66d3d3d8 : 0x6686868d, 2, Color.TRANSPARENT));
-            suggestions.addView(line, new LinearLayout.LayoutParams(dp(31), dp(3)));
-            suggestions.setGravity(Gravity.CENTER);
-        } else {
-            for (String value : values) {
-                TextView suggestion = Ui.label(this, value, 14, ink());
-                suggestion.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-                suggestion.setSingleLine(true);
-                suggestion.setEllipsize(TextUtils.TruncateAt.END);
-                suggestion.setPadding(dp(4), 0, dp(4), 0);
-                suggestion.setBackground(Ui.touchSurface(this,
-                        Ui.dark(this) ? 0x366c6c72 : 0x62ffffff,
-                        Ui.dark(this) ? 0x997a7a82 : 0xaafafafa, 11, Color.TRANSPARENT));
-                bind(suggestion, value, () -> suggest(value));
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
-                params.setMargins(dp(3), dp(2), dp(3), dp(4));
-                suggestions.addView(suggestion, params);
+            String[] shortcuts = Ui.dark(this) ? DARK_EMOJI : LIGHT_EMOJI;
+            for (String glyph : shortcuts) {
+                EmojiCatalog.Entry entry = catalog().get(glyph);
+                if (entry == null) continue;
+                EmojiArt emoji = emojiArt(entry, compact() ? 23 : 31);
+                bind(emoji, entry.description, () -> insert(entry.glyph));
+                strip.addView(emoji, new LinearLayout.LayoutParams(0, -1, 1));
             }
+            return;
+        }
+        for (String value : values) {
+            TextView suggestion = Ui.label(this, value, 14, ink());
+            suggestion.setSingleLine(true);
+            suggestion.setEllipsize(TextUtils.TruncateAt.END);
+            suggestion.setPadding(dp(3), 0, dp(3), 0);
+            suggestion.setBackground(Ui.touchSurface(this,
+                    Ui.dark(this) ? 0x486c6c72 : 0x68ffffff,
+                    Ui.dark(this) ? 0x997a7a82 : 0xaafafafa, 8, Color.TRANSPARENT));
+            bind(suggestion, value, () -> suggest(value));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
+            params.setMargins(dp(2), dp(3), dp(2), dp(3));
+            strip.addView(suggestion, params);
         }
     }
 
@@ -651,11 +696,11 @@ public final class CristalIme extends InputMethodService {
 
     private void style(View key, String name, boolean primary, boolean control, Runnable action) {
         boolean night = Ui.dark(this);
-        int base = primary ? 0xff286aca : control
-                ? (night ? 0xef4b4b50 : 0xf5efedef)
-                : (night ? 0xf0525256 : 0xf9fdfcfc);
-        int pressed = primary ? 0xff1e53a3 : night ? 0xff737379 : 0xffd2d0d5;
-        key.setBackground(Ui.touchSurface(this, base, pressed, 9, Color.TRANSPARENT));
+        int base = primary ? 0xff176cce : control
+                ? (night ? 0xf0464649 : 0xffa9afbd)
+                : (night ? 0xf0666669 : 0xfffcfcfd);
+        int pressed = primary ? 0xff1856a4 : night ? 0xff83838a : 0xffd3d7df;
+        key.setBackground(Ui.touchSurface(this, base, pressed, 7, Color.TRANSPARENT));
         bind(key, name, action);
     }
 
