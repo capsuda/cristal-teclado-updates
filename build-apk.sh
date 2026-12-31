@@ -12,13 +12,13 @@ dist="dist"
 
 mkdir -p "$build" "$dist"
 rm -rf "$build/classes" "$build/dex"
-mkdir -p "$build/classes" "$build/dex"
+mkdir -p "$build/classes" "$build/dex" "$build/generated"
 
 "$tools/aapt2" compile --dir "$src/res" -o "$build/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest "$src/AndroidManifest.xml" \
-    -A "$src/assets" -R "$build/resources.zip" --auto-add-overlay -o "$build/resources.apk"
+    --java "$build/generated" -A "$src/assets" -R "$build/resources.zip" --auto-add-overlay -o "$build/resources.apk"
 
-mapfile -d '' java_sources < <(find "$src/java" -name '*.java' -print0)
+mapfile -d '' java_sources < <(find "$src/java" "$build/generated" -name '*.java' -print0)
 javac --release 17 -classpath "$platform" -d "$build/classes" "${java_sources[@]}"
 jar --create --file "$build/classes.jar" -C "$build/classes" .
 "$tools/d8" --min-api 24 --lib "$platform" --output "$build/dex" "$build/classes.jar"
@@ -42,5 +42,5 @@ if [[ ! -s "$keystore" ]]; then
         -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Cristal Teclado Debug"
 fi
 "$tools/apksigner" sign --ks "$keystore" --ks-pass pass:android \
-    --out "$dist/cristal-teclado-0.1.0.apk" "$build/aligned.apk"
-"$tools/apksigner" verify --verbose "$dist/cristal-teclado-0.1.0.apk"
+    --out "$dist/cristal-teclado-0.1.1.apk" "$build/aligned.apk"
+"$tools/apksigner" verify --verbose "$dist/cristal-teclado-0.1.1.apk"

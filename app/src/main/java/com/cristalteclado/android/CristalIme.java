@@ -70,6 +70,7 @@ public final class CristalIme extends InputMethodService {
     private PopupWindow popup;
 
     @Override public void onCreate() {
+        setTheme(R.style.CristalIme);
         super.onCreate();
         Ui.settings(this).registerOnSharedPreferenceChangeListener(themeListener);
         if (Build.VERSION.SDK_INT >= 31) {

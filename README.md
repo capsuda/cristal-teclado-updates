@@ -19,4 +19,4 @@ Usa un JDK 17 o posterior, Python 3, Android SDK Platform 35 y Android Build Too
 ./build-apk.sh
 ```
 
-La APK de prueba firmada queda en `dist/cristal-teclado-0.1.0.apk`. El script conserva la clave de prueba en `build/cristal-debug.jks` para poder instalar futuras versiones sobre la misma aplicación.
+La APK de prueba firmada queda en `dist/cristal-teclado-0.1.1.apk`. El script conserva la clave de prueba en `build/cristal-debug.jks` para poder instalar futuras versiones sobre la misma aplicación.
