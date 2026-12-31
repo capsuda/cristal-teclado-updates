@@ -9,7 +9,7 @@ Teclado de Android en español con un panel translúcido, temas claro y oscuro, 
 3. Vuelve a la app, elige **Cristal Teclado** y toca el campo de prueba.
 4. Ajusta el tema en **Apariencia**. Mantén pulsada una vocal para ver sus tildes y toca la cara sonriente para abrir los emojis.
 
-El desenfoque de las ventanas está disponible desde Android 12 en dispositivos compatibles, siempre que el sistema lo habilite. La translucidez deja ver el contenido que la app sitúa detrás del teclado. El modo claro muestra los accesos a emojis sobre las teclas y el oscuro debajo. Mientras escribes, aparecen sugerencias en español cuando hay coincidencias. El teclado inserta texto Unicode y la aplicación receptora dibuja los emojis con su propia fuente. El teclado no solicita acceso a Internet ni guarda el texto tecleado.
+El desenfoque de las ventanas está disponible desde Android 12 en dispositivos compatibles, siempre que el sistema lo habilite. La translucidez deja ver el contenido que la app sitúa detrás del teclado. Ambos temas muestran los accesos a emojis sobre las teclas. Android gestiona los botones para ocultar el teclado y cambiar de método de entrada. Mientras escribes, aparecen sugerencias en español cuando hay coincidencias. El teclado inserta texto Unicode y la aplicación receptora dibuja los emojis con su propia fuente. El teclado no solicita acceso a Internet ni guarda el texto tecleado.
 
 ## Recursos de emojis
 
@@ -27,4 +27,4 @@ Usa un JDK 17 o posterior, Python 3, Android SDK Platform 35 y Android Build Too
 ./build-apk.sh
 ```
 
-La APK de prueba firmada queda en `dist/cristal-teclado-0.1.4.apk`. El script conserva la clave de prueba en `build/cristal-debug.jks` para poder instalar futuras versiones sobre la misma aplicación.
+La APK de prueba firmada queda en `dist/cristal-teclado-0.1.5.apk`. El script conserva la clave de prueba en `build/cristal-debug.jks` para poder instalar futuras versiones sobre la misma aplicación.

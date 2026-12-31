@@ -7,6 +7,8 @@ import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.InsetDrawable;
 import android.icu.text.BreakIterator;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
@@ -23,9 +25,9 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.WindowMetrics;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
 import android.widget.GridView;
 import android.widget.LinearLayout;
@@ -154,12 +156,24 @@ public final class CristalIme extends InputMethodService {
         int navBottom = Build.VERSION.SDK_INT >= 30
                 ? insets.getInsets(WindowInsets.Type.navigationBars()).bottom
                 : insets.getStableInsetBottom();
-        Point display = new Point();
-        view.getDisplay().getRealSize(display);
+        int displayBottom;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowMetrics display = getSystemService(WindowManager.class)
+                    .getMaximumWindowMetrics();
+            displayBottom = display.getBounds().bottom;
+            if (navBottom == 0) {
+                navBottom = display.getWindowInsets().getInsets(
+                        WindowInsets.Type.navigationBars()).bottom;
+            }
+        } else {
+            Point display = new Point();
+            view.getDisplay().getRealSize(display);
+            displayBottom = display.y;
+        }
         int[] position = new int[2];
         view.getLocationOnScreen(position);
         int overlap = Math.min(navBottom, Math.max(0,
-                position[1] + view.getHeight() - (display.y - navBottom)));
+                position[1] + view.getHeight() - (displayBottom - navBottom)));
         int padding = dp(2) + overlap;
         if (view.getPaddingBottom() != padding) {
             view.setPadding(view.getPaddingLeft(), view.getPaddingTop(), view.getPaddingRight(),
@@ -190,22 +204,15 @@ public final class CristalIme extends InputMethodService {
         surface.removeAllViews();
         strip = null;
         visibleSuggestions = null;
-        boolean lettersVisible = layer != Layer.EMOJI;
-        boolean showStrip = lettersVisible && allowsEmoji();
-        boolean darkStrip = showStrip && Ui.dark(this);
-        if (lettersVisible) {
-            if (showStrip && !darkStrip) {
-                strip = horizontal();
-                addBlock(surface, strip, compact() ? 32 : 40);
-            }
-            body = new LinearLayout(this);
-            body.setOrientation(LinearLayout.VERTICAL);
-            surface.addView(body, new LinearLayout.LayoutParams(-1, -2));
-            renderKeys();
-        } else {
+        if (layer == Layer.EMOJI) {
             renderEmojis();
+            return;
         }
-        renderFooter(darkStrip);
+        if (allowsEmoji()) renderTopStrip();
+        body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        surface.addView(body, new LinearLayout.LayoutParams(-1, -2));
+        renderKeys();
         updateSuggestions();
     }
 
@@ -241,17 +248,11 @@ public final class CristalIme extends InputMethodService {
         }
 
         LinearLayout row = row();
-        boolean night = Ui.dark(this);
         addKey(row, textKey(letters ? "123" : "ABC", letters ? "Números" : "Letras", 15,
-                false, true, () -> setLayer(letters ? Layer.NUMBERS : Layer.LETTERS)),
-                night ? 2.05f : 1.55f);
-        if (!night && allowsEmoji()) {
-            addKey(row, icon(KeyIcon.Type.EMOJI, "Emojis", false, false,
-                    () -> setLayer(Layer.EMOJI)), 1.0f);
-        }
+                false, true, () -> setLayer(letters ? Layer.NUMBERS : Layer.LETTERS)), 2.05f);
         addKey(row, textKey("espacio", "Espacio", 15, false, false,
-                () -> insert(" ")), night ? 4.65f : 4.25f);
-        addKey(row, enterKey(), night ? 2.05f : 2.0f);
+                () -> insert(" ")), 4.65f);
+        addKey(row, enterKey(), 2.05f);
     }
 
     private void letters(String values) {
@@ -339,26 +340,14 @@ public final class CristalIme extends InputMethodService {
         };
     }
 
-    private void renderFooter(boolean darkStrip) {
-        LinearLayout footer = horizontal();
-        if (darkStrip) {
-            View picker = new KeyIcon(this, KeyIcon.Type.EMOJI, ink(), 24);
-            bind(picker, "Emojis", () -> setLayer(Layer.EMOJI));
-            footer.addView(picker, new LinearLayout.LayoutParams(dp(39), -1));
-            strip = horizontal();
-            footer.addView(strip, new LinearLayout.LayoutParams(0, -1, 1));
-        }
-        View switcher = new KeyIcon(this, KeyIcon.Type.KEYBOARD, muted(), 19);
-        bind(switcher, "Cambiar teclado", () ->
-                getSystemService(InputMethodManager.class).showInputMethodPicker());
-        footer.addView(switcher, new LinearLayout.LayoutParams(dp(darkStrip ? 33 : 54), -1));
-        if (!darkStrip) {
-            footer.addView(new View(this), new LinearLayout.LayoutParams(0, -1, 1));
-        }
-        View hide = new KeyIcon(this, KeyIcon.Type.HIDE, muted(), 19);
-        bind(hide, "Ocultar teclado", () -> requestHideSelf(0));
-        footer.addView(hide, new LinearLayout.LayoutParams(dp(darkStrip ? 33 : 54), -1));
-        addBlock(surface, footer, darkStrip ? (compact() ? 34 : 43) : (compact() ? 26 : 34));
+    private void renderTopStrip() {
+        LinearLayout toolbar = horizontal();
+        View picker = new KeyIcon(this, KeyIcon.Type.EMOJI, ink(), compact() ? 21 : 24);
+        bind(picker, "Emojis", () -> setLayer(Layer.EMOJI));
+        toolbar.addView(picker, new LinearLayout.LayoutParams(dp(38), -1));
+        strip = horizontal();
+        toolbar.addView(strip, new LinearLayout.LayoutParams(0, -1, 1));
+        addBlock(surface, toolbar, compact() ? 32 : 40);
     }
 
     private EmojiCatalog catalog() {
@@ -732,9 +721,14 @@ public final class CristalIme extends InputMethodService {
     }
 
     private void addKey(LinearLayout row, View key, float weight) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, weight);
-        params.setMargins(dp(2), dp(3), dp(2), dp(3));
-        row.addView(key, params);
+        Drawable background = key.getBackground();
+        if (background != null) {
+            int horizontal = dp(3);
+            int vertical = dp(compact() ? 3 : 4);
+            key.setBackground(new InsetDrawable(background, horizontal, vertical,
+                    horizontal, vertical));
+        }
+        row.addView(key, new LinearLayout.LayoutParams(0, -1, weight));
     }
 
     private boolean compact() {
@@ -743,7 +737,7 @@ public final class CristalIme extends InputMethodService {
                 || configuration.screenHeightDp < 420;
     }
 
-    private int rowHeight() { return compact() ? 40 : 52; }
+    private int rowHeight() { return compact() ? 38 : 48; }
     private int dp(int value) { return Ui.dp(this, value); }
     private int ink() { return Ui.dark(this) ? 0xfff8f8fa : 0xff18181b; }
     private int muted() { return Ui.dark(this) ? 0xffe4e4e8 : 0xff414147; }
