@@ -27,8 +27,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 public final class SetupActivity extends Activity {
-    private static final int MINT = 0xffa0efd9;
-    private static final int WHITE = 0xffeefbf8;
+    private static final int BLUE = 0xffc9d8f7;
+    private static final int WHITE = 0xfff7f6f8;
     private static final String[] THEMES = { "Sistema", "Claro", "Oscuro" };
     private InputMethodManager inputMethods;
     private TextView status;
@@ -80,7 +80,7 @@ public final class SetupActivity extends Activity {
         title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         content.addView(title);
-        status = Ui.label(this, "", 15, 0xffb6d6d1);
+        status = Ui.label(this, "", 15, 0xffcecdd6);
         status.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         add(content, status, 10, -2);
 
@@ -99,10 +99,10 @@ public final class SetupActivity extends Activity {
                 | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         test.setGravity(Gravity.TOP | Gravity.START);
         test.setTextColor(WHITE);
-        test.setHintTextColor(0xffc7e0dd);
+        test.setHintTextColor(0xffd9d8df);
         test.setTextSize(16);
         test.setPadding(dp(16), dp(13), dp(16), dp(13));
-        test.setBackground(Ui.surface(this, 0x75213738, 18, 0x66c0ffeb));
+        test.setBackground(Ui.surface(this, 0xa0292831, 18, 0x66d8d7e4));
         add(content, test, 17, dp(79));
         centering.requestFocus();
         setContentView(root);
@@ -151,11 +151,11 @@ public final class SetupActivity extends Activity {
     }
 
     private TextView action(String label, boolean primary, Runnable click) {
-        TextView button = Ui.label(this, label, 15, primary ? 0xff14352d : WHITE);
+        TextView button = Ui.label(this, label, 15, primary ? 0xff202c46 : WHITE);
         button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        button.setBackground(Ui.touchSurface(this, primary ? MINT : 0x43488077,
-                primary ? 0xffc6ffed : 0x865bad99, 14,
-                primary ? Color.TRANSPARENT : 0x64abf5e1));
+        button.setBackground(Ui.touchSurface(this, primary ? BLUE : 0x43656e87,
+                primary ? 0xffe2e9fc : 0x867581a0, 14,
+                primary ? Color.TRANSPARENT : 0x64bbc7df));
         button.setOnClickListener(view -> click.run());
         button.setFocusable(true);
         return button;
@@ -180,11 +180,21 @@ public final class SetupActivity extends Activity {
         }
 
         @Override protected void onDraw(Canvas canvas) {
-            canvas.drawColor(0xff142b31);
-            glow(canvas, .04f, .52f, 1.0f, 0xff357e72);
-            glow(canvas, .98f, .73f, .87f, 0xff6a4678);
-            glow(canvas, .48f, 1.04f, .80f, 0xffbf7257);
-            glow(canvas, .91f, .36f, .53f, 0xff245563);
+            canvas.drawColor(0xff25232c);
+            glow(canvas, .04f, .52f, 1.0f, 0xff686477);
+            glow(canvas, .98f, .73f, .87f, 0xff535c8e);
+            glow(canvas, .48f, 1.04f, .80f, 0xffbb795e);
+            glow(canvas, .91f, .36f, .53f, 0xff3f465f);
+
+            float width = getWidth();
+            float height = getHeight();
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(12));
+            paint.setColor(0x66edab9b);
+            canvas.drawOval(-width * .33f, height * .59f, width * .81f, height * 1.17f, paint);
+            paint.setColor(0x65a7acdb);
+            canvas.drawOval(width * .28f, height * .45f, width * 1.29f, height * .95f, paint);
+            paint.setStyle(Paint.Style.FILL);
         }
 
         private void glow(Canvas canvas, float x, float y, float radius, int color) {

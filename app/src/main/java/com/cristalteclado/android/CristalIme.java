@@ -3,6 +3,7 @@ package com.cristalteclado.android;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.icu.text.BreakIterator;
@@ -72,6 +73,7 @@ public final class CristalIme extends InputMethodService {
     @Override public void onCreate() {
         setTheme(R.style.CristalIme);
         super.onCreate();
+        getWindow().getWindow().setFormat(PixelFormat.TRANSLUCENT);
         Ui.settings(this).registerOnSharedPreferenceChangeListener(themeListener);
         if (Build.VERSION.SDK_INT >= 31) {
             WindowManager manager = getSystemService(WindowManager.class);
@@ -137,18 +139,18 @@ public final class CristalIme extends InputMethodService {
     private void configureGlass() {
         Window window = getWindow().getWindow();
         boolean night = Ui.dark(this);
-        int color = night ? 0xff17242b : 0xffe6f4f1;
-        int opacity = blurAvailable ? (night ? 177 : 180) : (night ? 223 : 226);
-        window.setBackgroundDrawable(Ui.surface(this, Ui.tint(color, opacity), 23,
-                night ? 0x58a1c8cc : 0xafffffff));
-        window.setNavigationBarColor(night ? 0xff19292f : 0xffdeeeeb);
+        int color = night ? 0xff171719 : 0xffe6e3e4;
+        int opacity = blurAvailable ? (night ? 166 : 156) : (night ? 208 : 210);
+        window.setBackgroundDrawable(Ui.surface(this, Ui.tint(color, opacity), 24,
+                Color.TRANSPARENT));
+        window.setNavigationBarColor(night ? 0xff242426 : 0xffdfdddf);
         View decor = window.getDecorView();
         int flags = decor.getSystemUiVisibility();
-        window.getDecorView().setSystemUiVisibility(night
+        decor.setSystemUiVisibility(night
                 ? flags & ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
                 : flags | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         if (Build.VERSION.SDK_INT >= 31) {
-            window.setBackgroundBlurRadius(blurAvailable ? dp(28) : 0);
+            window.setBackgroundBlurRadius(blurAvailable ? dp(40) : 0);
         }
     }
 
@@ -395,8 +397,8 @@ public final class CristalIme extends InputMethodService {
         closePopup();
         LinearLayout tray = horizontal();
         tray.setPadding(dp(4), dp(4), dp(4), dp(4));
-        tray.setBackground(Ui.surface(this, Ui.dark(this) ? 0xff263c44 : 0xffeffbf7,
-                13, Ui.dark(this) ? 0xff78999f : 0xffafccc5));
+        tray.setBackground(Ui.surface(this, Ui.dark(this) ? 0xff333336 : 0xffefedef,
+                13, Color.TRANSPARENT));
         int size = dp(39);
         for (String value : options) {
             TextView key = textKey(value, value, 21, false, false, () -> {
@@ -567,7 +569,7 @@ public final class CristalIme extends InputMethodService {
         if (values.isEmpty()) {
             View line = new View(this);
             line.setBackground(Ui.surface(this,
-                    Ui.dark(this) ? 0x6ab5e0dc : 0x66678f86, 2, Color.TRANSPARENT));
+                    Ui.dark(this) ? 0x66d3d3d8 : 0x6686868d, 2, Color.TRANSPARENT));
             suggestions.addView(line, new LinearLayout.LayoutParams(dp(31), dp(3)));
             suggestions.setGravity(Gravity.CENTER);
         } else {
@@ -578,8 +580,8 @@ public final class CristalIme extends InputMethodService {
                 suggestion.setEllipsize(TextUtils.TruncateAt.END);
                 suggestion.setPadding(dp(4), 0, dp(4), 0);
                 suggestion.setBackground(Ui.touchSurface(this,
-                        Ui.dark(this) ? 0x345f9b9d : 0x5979b0a7,
-                        Ui.dark(this) ? 0x9e4d827d : 0x9875c1ae, 11, Color.TRANSPARENT));
+                        Ui.dark(this) ? 0x366c6c72 : 0x62ffffff,
+                        Ui.dark(this) ? 0x997a7a82 : 0xaafafafa, 11, Color.TRANSPARENT));
                 bind(suggestion, value, () -> suggest(value));
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
                 params.setMargins(dp(3), dp(2), dp(3), dp(4));
@@ -603,7 +605,7 @@ public final class CristalIme extends InputMethodService {
 
     private TextView textKey(String value, String name, int size, boolean primary, boolean control,
             Runnable action) {
-        TextView key = Ui.label(this, value, size, primary ? accentInk() : control ? muted() : ink());
+        TextView key = Ui.label(this, value, size, primary ? Color.WHITE : control ? muted() : ink());
         key.setSingleLine(true);
         key.setEllipsize(TextUtils.TruncateAt.END);
         key.setMaxLines(1);
@@ -615,20 +617,18 @@ public final class CristalIme extends InputMethodService {
 
     private View icon(KeyIcon.Type type, String name, boolean primary, boolean control,
             Runnable action) {
-        KeyIcon key = new KeyIcon(this, type, primary ? accentInk() : ink(), compact() ? 19 : 23);
+        KeyIcon key = new KeyIcon(this, type, primary ? Color.WHITE : ink(), compact() ? 19 : 23);
         style(key, name, primary, control, action);
         return key;
     }
 
     private void style(View key, String name, boolean primary, boolean control, Runnable action) {
         boolean night = Ui.dark(this);
-        int base = primary ? (night ? 0xff8cddc4 : 0xff116b60) : control
-                ? (night ? 0xee385058 : 0xe9e9f4f1)
-                : (night ? 0xee33434c : 0xf2fbfffe);
-        int pressed = primary ? (night ? 0xffbbf6df : 0xff238576)
-                : night ? 0xff527779 : 0xffb7e5d7;
-        int stroke = primary ? Color.TRANSPARENT : night ? 0x5788a8ad : 0x96ffffff;
-        key.setBackground(Ui.touchSurface(this, base, pressed, 10, stroke));
+        int base = primary ? 0xff286aca : control
+                ? (night ? 0xef4b4b50 : 0xf5efedef)
+                : (night ? 0xf0525256 : 0xf9fdfcfc);
+        int pressed = primary ? 0xff1e53a3 : night ? 0xff737379 : 0xffd2d0d5;
+        key.setBackground(Ui.touchSurface(this, base, pressed, 9, Color.TRANSPARENT));
         bind(key, name, action);
     }
 
@@ -673,7 +673,6 @@ public final class CristalIme extends InputMethodService {
 
     private int rowHeight() { return compact() ? 40 : 52; }
     private int dp(int value) { return Ui.dp(this, value); }
-    private int ink() { return Ui.dark(this) ? 0xffedf8f7 : 0xff132b30; }
-    private int muted() { return Ui.dark(this) ? 0xffc7e4e0 : 0xff345951; }
-    private int accentInk() { return Ui.dark(this) ? 0xff10352d : 0xfff0fff9; }
+    private int ink() { return Ui.dark(this) ? 0xfff8f8fa : 0xff18181b; }
+    private int muted() { return Ui.dark(this) ? 0xffe4e4e8 : 0xff414147; }
 }

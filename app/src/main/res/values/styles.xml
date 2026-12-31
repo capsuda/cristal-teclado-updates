@@ -8,15 +8,15 @@
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:colorAccent">#72E2CA</item>
-        <item name="android:windowBackground">#142B31</item>
+        <item name="android:colorAccent">#B8C9F0</item>
+        <item name="android:windowBackground">#25232C</item>
     </style>
     <style name="CristalIme" parent="android:style/Theme.InputMethod">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:navigationBarColor">#15272B</item>
+        <item name="android:navigationBarColor">#242426</item>
         <item name="android:backgroundDimEnabled">false</item>
     </style>
 </resources>
