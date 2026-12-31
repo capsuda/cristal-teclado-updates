@@ -88,18 +88,39 @@ final class UpdateChannel {
         }
     }
 
-    static synchronized boolean applyProfile(Context context, String source, JSONObject feed)
+    static boolean syncProfile(Context context, String source, JSONObject feed)
+            throws IOException, JSONException {
+        JSONObject config = feed.has("profileUrl") ? read(feed.getString("profileUrl")) : feed;
+        return applyProfile(context, source, config);
+    }
+
+    private static synchronized boolean applyProfile(Context context, String source, JSONObject feed)
             throws JSONException {
         if (!source.equals(source(context)) || !feed.has("profile")) return false;
         JSONObject profile = feed.getJSONObject("profile");
         long revision = profile.getLong("revision");
-        int height = profile.getInt("keyHeightDp");
-        if (revision <= 0 || !Ui.validHeight(height)) {
-            throw new JSONException("El ajuste de altura no es válido.");
-        }
         SharedPreferences prefs = Ui.settings(context);
         if (revision <= prefs.getLong(PROFILE_REVISION, 0)) return false;
-        prefs.edit().putLong(PROFILE_REVISION, revision).putInt(Ui.KEY_HEIGHT, height).apply();
+
+        SharedPreferences.Editor change = prefs.edit();
+        boolean hasHeight = profile.has("keyHeightDp");
+        boolean hasPunctuation = profile.has("sidePunctuation");
+        if (hasHeight) {
+            Object value = profile.get("keyHeightDp");
+            if (!(value instanceof Integer height) || !Ui.validHeight(height)) {
+                throw new JSONException("El ajuste de altura no es válido.");
+            }
+            change.putInt(Ui.KEY_HEIGHT, height);
+        }
+        if (hasPunctuation) {
+            Object value = profile.get("sidePunctuation");
+            if (!(value instanceof Boolean enabled)) {
+                throw new JSONException("El ajuste de puntuación no es válido.");
+            }
+            change.putBoolean(Ui.SIDE_PUNCTUATION, enabled);
+        }
+        if (!hasHeight && !hasPunctuation) return false;
+        change.putLong(PROFILE_REVISION, revision).apply();
         return true;
     }
 
@@ -111,7 +132,7 @@ final class UpdateChannel {
         Context app = context.getApplicationContext();
         IO.execute(() -> {
             try {
-                applyProfile(app, source, read(source));
+                syncProfile(app, source, read(source));
             } catch (IOException | JSONException ignored) {
                 // Keep the last valid height when the update server is unavailable.
             }

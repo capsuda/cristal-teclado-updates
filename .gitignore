@@ -1,3 +1,7 @@
 /build/
 /dist/
 /local.properties
+*.jks
+*.keystore
+*.p12
+*.pem

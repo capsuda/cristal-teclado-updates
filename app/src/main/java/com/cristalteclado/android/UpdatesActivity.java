@@ -124,8 +124,14 @@ public final class UpdatesActivity extends Activity {
             long current = UpdateApk.version(UpdateApk.installed(this));
             JSONObject release = feed.has("release") ? feed.getJSONObject("release") : null;
             long version = release == null ? current : release.getLong("versionCode");
-            boolean applied = UpdateChannel.applyProfile(this, configured, feed);
-            String profile = applied ? "Altura aplicada: " + Ui.keyHeight(this) + " dp.\n" : "";
+            String settingsStatus;
+            try {
+                settingsStatus = UpdateChannel.syncProfile(this, configured, feed)
+                        ? "Ajustes del teclado aplicados.\n" : "";
+            } catch (IOException | org.json.JSONException error) {
+                settingsStatus = "No se pudieron consultar los ajustes del teclado.\n";
+            }
+            String profile = settingsStatus;
             if (release == null || version <= current) {
                 return () -> status.setText(profile + "Ya tienes la última versión.");
             }

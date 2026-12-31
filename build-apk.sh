@@ -51,12 +51,18 @@ with zipfile.ZipFile(sys.argv[1], "a", compression=zipfile.ZIP_DEFLATED) as apk:
 PYTHON
 
 "$tools/zipalign" -f -p 4 "$build/unsigned.apk" "$build/aligned.apk"
-keystore="$build/cristal-debug.jks"
+keystore="${CRISTAL_KEYSTORE:-$build/cristal-debug.jks}"
+key_alias="${CRISTAL_KEY_ALIAS:-cristaldebug}"
+export CRISTAL_KEYSTORE_PASSWORD="${CRISTAL_KEYSTORE_PASSWORD:-android}"
 if [[ ! -s "$keystore" ]]; then
+    if [[ -n "${CRISTAL_KEYSTORE:-}" ]]; then
+        printf 'No se encontró el almacén de firma: %s\n' "$keystore" >&2
+        exit 1
+    fi
     keytool -genkeypair -keystore "$keystore" -storetype PKCS12 \
-        -storepass android -keypass android -alias cristaldebug \
+        -storepass:env CRISTAL_KEYSTORE_PASSWORD -alias "$key_alias" \
         -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Cristal Teclado Debug"
 fi
-"$tools/apksigner" sign --ks "$keystore" --ks-pass pass:android \
+"$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$key_alias" --ks-pass env:CRISTAL_KEYSTORE_PASSWORD \
     --out "$dist/cristal-teclado-0.1.8.apk" "$build/aligned.apk"
 "$tools/apksigner" verify --verbose "$dist/cristal-teclado-0.1.8.apk"

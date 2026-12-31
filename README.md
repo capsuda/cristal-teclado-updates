@@ -51,7 +51,19 @@ El repositorio público `capsuda/cristal-teclado-updates` sirve las APK y el ín
 https://github.com/capsuda/cristal-teclado-updates/releases/latest/download/latest.json
 ```
 
-Una vez compilada la APK con la misma clave, publícala con `tools/publish-github-release.sh dist/cristal-teclado-0.1.8.apk`. El comando usa GitHub CLI autenticado, genera el índice a partir de la APK y publica la versión después de subir ambos archivos. Si la versión anterior tiene un perfil de altura, lo incorpora al nuevo índice.
+Una vez compilada la APK con la misma clave, publícala con `tools/publish-github-release.sh dist/cristal-teclado-0.1.8.apk`. El comando usa GitHub CLI autenticado, genera el índice a partir de la APK y ejecuta el flujo **Publish Android release**. GitHub Actions sube la APK y el índice a Releases y publica la versión tras verificar la huella. Cuando finalice correctamente, se puede borrar la rama temporal `release-staging/v0.1.8`.
+
+El índice apunta a `ui-config.json` en la rama predeterminada del repositorio. Ese archivo empieza vacío para conservar los ajustes locales. Para enviar un cambio sin recompilar, edita el archivo y aumenta el número de revisión. Puedes omitir cualquiera de los ajustes. La app aplica revisiones nuevas al volver a mostrar el teclado o al pulsar **Buscar actualización**.
+
+```json
+{
+  "profile": {
+    "revision": 1,
+    "keyHeightDp": 42,
+    "sidePunctuation": true
+  }
+}
+```
 
 ## Compilar
 
@@ -62,3 +74,9 @@ Usa un JDK 17 o posterior, Python 3, Android SDK Platform 35 y Android Build Too
 ```
 
 La APK de prueba firmada queda en `dist/cristal-teclado-0.1.8.apk`. El script conserva la clave de prueba en `build/cristal-debug.jks` para poder instalar futuras versiones sobre la misma aplicación.
+
+Para trabajar desde otro equipo, clona `https://github.com/capsuda/cristal-teclado-updates.git`. Para firmar una actualización con la clave existente, define `CRISTAL_KEYSTORE` con la ruta a tu copia privada del almacén y configura `CRISTAL_KEYSTORE_PASSWORD` en tu entorno. `CRISTAL_KEY_ALIAS` permite seleccionar el alias. Conserva el almacén de firma fuera del repositorio.
+
+## Licencia
+
+El código y los scripts propios se publican bajo la licencia [MIT](LICENSE). Los recursos de emojis y los datos Unicode conservan sus licencias incluidas en la APK.

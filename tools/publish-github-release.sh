@@ -38,18 +38,29 @@ if [[ "$visibility" != PUBLIC ]]; then
     exit 1
 fi
 
+default_branch="$(gh repo view "$repo" --json defaultBranchRef --jq .defaultBranchRef.name)"
+if [[ -z "$default_branch" ]]; then
+    printf 'El repositorio %s requiere una rama inicial.\n' "$repo" >&2
+    exit 1
+fi
+profile_url="$(gh api "repos/$repo/contents/ui-config.json" --jq .download_url)"
+if [[ "$profile_url" != https://raw.githubusercontent.com/* ]]; then
+    printf 'No se encontró ui-config.json en la rama predeterminada.\n' >&2
+    exit 1
+fi
+
 latest_tag="$(gh release list --repo "$repo" --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')"
 if [[ -n "$latest_tag" ]]; then
     gh release download "$latest_tag" --repo "$repo" --pattern latest.json --output "$stage/previous.json"
 fi
 
-python3 - "$stage" "$apk_name" "$repo" "$tag" "$version_code" "$version_name" <<'PYTHON'
+python3 - "$stage" "$apk_name" "$repo" "$tag" "$version_code" "$version_name" "$profile_url" <<'PYTHON'
 import hashlib
 import json
 import sys
 from pathlib import Path
 
-stage, name, repository, tag, code, version = sys.argv[1:]
+stage, name, repository, tag, code, version, profile_url = sys.argv[1:]
 stage = Path(stage)
 previous = stage / "previous.json"
 old_index = json.loads(previous.read_text()) if previous.is_file() else {}
@@ -65,23 +76,35 @@ index = {
         "versionName": version,
         "apkUrl": f"https://github.com/{repository}/releases/download/{tag}/{name}",
         "sha256": digest,
-    }
+    },
+    "profileUrl": profile_url,
 }
-if "profile" in old_index:
-    index["profile"] = old_index["profile"]
 (stage / "latest.json").write_text(json.dumps(index, indent=2) + "\n")
 PYTHON
 
-if exists="$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft)"; then
-    if [[ "$exists" != true ]]; then
+if draft="$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null)"; then
+    if [[ "$draft" != true ]]; then
         printf 'La versión %s ya está publicada.\n' "$tag" >&2
         exit 1
     fi
-else
-    default_branch="$(gh repo view "$repo" --json defaultBranchRef --jq .defaultBranchRef.name)"
-    gh release create "$tag" --repo "$repo" --draft --target "$default_branch" \
-        --title "Cristal Teclado $version_name" --notes "Actualización de Cristal Teclado para Android."
 fi
 
-gh release upload "$tag" "$stage/$apk_name" "$stage/latest.json" --repo "$repo" --clobber
-gh release edit "$tag" --repo "$repo" --draft=false --latest=true
+release_branch="release-staging/$tag"
+git_auth=(git -c credential.helper= -c "credential.helper=!gh auth git-credential")
+"${git_auth[@]}" clone --depth 1 --branch "$default_branch"     "https://github.com/$repo.git" "$stage/repository"
+cd -- "$stage/repository"
+if "${git_auth[@]}" ls-remote --exit-code origin "refs/heads/$release_branch" >/dev/null; then
+    "${git_auth[@]}" fetch --depth 1 origin "$release_branch"
+    git switch --create "$release_branch" FETCH_HEAD
+else
+    git switch --create "$release_branch"
+fi
+
+mkdir -p release-files
+cp -- "$stage/$apk_name" "$stage/latest.json" release-files/
+git add -- release-files/"$apk_name" release-files/latest.json
+if ! git diff --cached --quiet; then
+    git commit -m "Stage Cristal Teclado $version_name for publication"
+fi
+"${git_auth[@]}" push origin "HEAD:refs/heads/$release_branch"
+gh workflow run publish-release.yml --repo "$repo" --ref "$default_branch" -f "tag=$tag"
