@@ -74,6 +74,7 @@ public final class CristalIme extends InputMethodService {
     private boolean manualLower;
     private boolean blurAvailable;
     private boolean deleteRepeating;
+    private boolean returnToLettersOnSpace;
     private int emojiGroup;
     private EmojiCatalog emojiCatalog;
     private LinearLayout surface;
@@ -129,9 +130,8 @@ public final class CristalIme extends InputMethodService {
         super.onStartInputView(info, restarting);
         UpdateChannel.refreshProfile(this);
         if (!restarting) {
-            int kind = info.inputType & InputType.TYPE_MASK_CLASS;
-            layer = kind == InputType.TYPE_CLASS_NUMBER || kind == InputType.TYPE_CLASS_PHONE
-                    || kind == InputType.TYPE_CLASS_DATETIME ? Layer.NUMBERS : Layer.LETTERS;
+            layer = usesNumericLayout(info) ? Layer.NUMBERS : Layer.LETTERS;
+            returnToLettersOnSpace = false;
             shift = Shift.LOWER;
             manualLower = false;
             lastShiftTap = 0;
@@ -146,6 +146,7 @@ public final class CristalIme extends InputMethodService {
         handler.removeCallbacks(repeatDelete);
         deleteRepeating = false;
         closePopup();
+        returnToLettersOnSpace = false;
         super.onFinishInputView(finishingInput);
     }
 
@@ -266,7 +267,7 @@ public final class CristalIme extends InputMethodService {
             addKey(row, textKey(",", "Coma", 20, false, false, () -> insert(",")), 1);
         }
         addKey(row, textKey("espacio", "Espacio", 15, false, false,
-                () -> insert(" ")), sidePunctuation ? 3.65f : 4.65f);
+                this::insertSpace), sidePunctuation ? 3.65f : 4.65f);
         if (sidePunctuation) {
             addKey(row, textKey(".", "Punto", 20, false, false, () -> insert(".")), 1);
         }
@@ -311,7 +312,13 @@ public final class CristalIme extends InputMethodService {
     }
 
     private TextView characterKey(String value) {
-        return textKey(value, value, compact() ? 20 : 23, false, false, () -> insert(value));
+        return textKey(value, value, compact() ? 20 : 23, false, false, () -> {
+            if (insert(value) && (layer == Layer.NUMBERS || layer == Layer.SYMBOLS)
+                    && !Character.isDigit(value.codePointAt(0))
+                    && !usesNumericLayout(getCurrentInputEditorInfo())) {
+                returnToLettersOnSpace = true;
+            }
+        });
     }
 
     private View deleteKey() {
@@ -366,6 +373,16 @@ public final class CristalIme extends InputMethodService {
         strip = horizontal();
         toolbar.addView(strip, new LinearLayout.LayoutParams(0, -1, 1));
         addBlock(surface, toolbar, compact() ? 32 : 40);
+        if (layer != Layer.LETTERS) {
+            String[] shortcuts = Ui.dark(this) ? DARK_EMOJI : LIGHT_EMOJI;
+            for (String glyph : shortcuts) {
+                EmojiCatalog.Entry entry = catalog().get(glyph);
+                if (entry == null) continue;
+                EmojiArt emoji = emojiArt(entry, compact() ? 23 : 31);
+                bind(emoji, entry.description, () -> insertEmoji(entry));
+                strip.addView(emoji, new LinearLayout.LayoutParams(0, -1, 1));
+            }
+        }
     }
 
     private EmojiCatalog catalog() {
@@ -538,6 +555,7 @@ public final class CristalIme extends InputMethodService {
     private void setLayer(Layer next) {
         closePopup();
         layer = next;
+        returnToLettersOnSpace = false;
         manualLower = false;
         applyAutoShift();
         render();
@@ -559,6 +577,12 @@ public final class CristalIme extends InputMethodService {
             lastShiftTap = now;
         }
         renderKeys();
+    }
+
+    private boolean usesNumericLayout(EditorInfo info) {
+        int kind = info == null ? InputType.TYPE_NULL : info.inputType & InputType.TYPE_MASK_CLASS;
+        return kind == InputType.TYPE_CLASS_NUMBER || kind == InputType.TYPE_CLASS_PHONE
+                || kind == InputType.TYPE_CLASS_DATETIME;
     }
 
     private boolean allowsEmoji() {
@@ -616,6 +640,11 @@ public final class CristalIme extends InputMethodService {
         }
     }
 
+    private void insertSpace() {
+        boolean returnToLetters = returnToLettersOnSpace;
+        if (insert(" ") && returnToLetters) setLayer(Layer.LETTERS);
+    }
+
     private boolean insert(String value) {
         InputConnection connection = getCurrentInputConnection();
         if (connection == null) return false;
@@ -627,6 +656,7 @@ public final class CristalIme extends InputMethodService {
         } else {
             accepted = connection.commitText(value, 1);
         }
+        if (accepted) returnToLettersOnSpace = false;
         lastShiftTap = 0;
         manualLower = false;
         if (shift == Shift.UPPER && layer == Layer.LETTERS) {
@@ -638,11 +668,13 @@ public final class CristalIme extends InputMethodService {
     }
 
     private void enter() {
+        returnToLettersOnSpace = false;
         if (!sendDefaultEditorAction(true)) insert("\n");
         refreshTyping();
     }
 
     private void delete() {
+        returnToLettersOnSpace = false;
         InputConnection connection = getCurrentInputConnection();
         if (connection == null) return;
         EditorInfo info = getCurrentInputEditorInfo();
@@ -680,26 +712,15 @@ public final class CristalIme extends InputMethodService {
     }
 
     private void updateSuggestions() {
-        if (strip == null) return;
+        if (strip == null || layer != Layer.LETTERS) return;
         InputConnection connection = getCurrentInputConnection();
-        String prefix = layer == Layer.LETTERS && connection != null && suggestionsAllowed()
+        String prefix = connection != null && suggestionsAllowed()
                 ? currentPrefix(connection) : "";
         List<String> values = prefix.isEmpty()
                 ? Collections.emptyList() : SpanishWords.suggest(prefix);
         if (values.equals(visibleSuggestions)) return;
         visibleSuggestions = values;
         strip.removeAllViews();
-        if (values.isEmpty()) {
-            String[] shortcuts = Ui.dark(this) ? DARK_EMOJI : LIGHT_EMOJI;
-            for (String glyph : shortcuts) {
-                EmojiCatalog.Entry entry = catalog().get(glyph);
-                if (entry == null) continue;
-                EmojiArt emoji = emojiArt(entry, compact() ? 23 : 31);
-                bind(emoji, entry.description, () -> insertEmoji(entry));
-                strip.addView(emoji, new LinearLayout.LayoutParams(0, -1, 1));
-            }
-            return;
-        }
         for (String value : values) {
             TextView suggestion = Ui.label(this, value, 14, ink());
             suggestion.setSingleLine(true);
