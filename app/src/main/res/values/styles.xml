@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Cristal Teclado</string>
+    <string name="subtype_es">Español</string>
+    <style name="CristalApp" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:colorAccent">#72E2CA</item>
+        <item name="android:windowBackground">#142B31</item>
+    </style>
+    <style name="CristalIme" parent="android:style/Theme.InputMethod">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:navigationBarColor">#15272B</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+</resources>
