@@ -25,6 +25,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 
 public final class SetupActivity extends Activity {
@@ -106,6 +107,15 @@ public final class SetupActivity extends Activity {
         test.setBackground(Ui.surface(this, 0xa0292831, 18, 0x66d8d7e4));
         add(content, test, 17, dp(79));
         add(content, action("Altura de teclas", false, this::chooseHeight), 14, dp(44));
+        Switch punctuation = new Switch(this);
+        punctuation.setText("Coma y punto junto al espacio");
+        punctuation.setTextSize(15);
+        punctuation.setTextColor(WHITE);
+        punctuation.setPadding(dp(12), 0, dp(12), 0);
+        punctuation.setChecked(Ui.settings(this).getBoolean(Ui.SIDE_PUNCTUATION, false));
+        punctuation.setOnCheckedChangeListener((button, checked) ->
+                Ui.settings(this).edit().putBoolean(Ui.SIDE_PUNCTUATION, checked).apply());
+        add(content, punctuation, 8, dp(48));
         add(content, action("Actualizaciones", false,
                 () -> startActivity(new Intent(this, UpdatesActivity.class))), 8, dp(44));
         centering.requestFocus();

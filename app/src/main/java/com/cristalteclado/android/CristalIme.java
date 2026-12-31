@@ -62,7 +62,7 @@ public final class CristalIme extends InputMethodService {
                 if (Ui.THEME.equals(key)) {
                     configureGlass();
                     render();
-                } else if (Ui.KEY_HEIGHT.equals(key)) {
+                } else if (Ui.KEY_HEIGHT.equals(key) || Ui.SIDE_PUNCTUATION.equals(key)) {
                     closePopup();
                     render();
                 }
@@ -110,7 +110,7 @@ public final class CristalIme extends InputMethodService {
     @Override public View onCreateInputView() {
         surface = new LinearLayout(this);
         surface.setOrientation(LinearLayout.VERTICAL);
-        surface.setPadding(dp(6), dp(6), dp(6), dp(2));
+        surface.setPadding(dp(6), dp(6), dp(6), minimumBottomPadding());
         surface.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         surface.setLayoutParams(new ViewGroup.LayoutParams(-1, -2));
         surface.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -158,7 +158,7 @@ public final class CristalIme extends InputMethodService {
         WindowInsets insets = view.getRootWindowInsets();
         if (insets == null || view.getDisplay() == null) return;
         int navBottom = Build.VERSION.SDK_INT >= 30
-                ? insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+                ? insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
                 : insets.getStableInsetBottom();
         int displayBottom;
         if (Build.VERSION.SDK_INT >= 30) {
@@ -166,7 +166,7 @@ public final class CristalIme extends InputMethodService {
                     .getMaximumWindowMetrics();
             displayBottom = display.getBounds().bottom;
             if (navBottom == 0) {
-                navBottom = display.getWindowInsets().getInsets(
+                navBottom = display.getWindowInsets().getInsetsIgnoringVisibility(
                         WindowInsets.Type.navigationBars()).bottom;
             }
         } else {
@@ -178,11 +178,16 @@ public final class CristalIme extends InputMethodService {
         view.getLocationOnScreen(position);
         int overlap = Math.min(navBottom, Math.max(0,
                 position[1] + view.getHeight() - (displayBottom - navBottom)));
-        int padding = dp(2) + overlap;
+        int padding = Math.max(minimumBottomPadding(), overlap + dp(6));
         if (view.getPaddingBottom() != padding) {
             view.setPadding(view.getPaddingLeft(), view.getPaddingTop(), view.getPaddingRight(),
                     padding);
         }
+    }
+
+    private int minimumBottomPadding() {
+        // Some devices draw the system buttons over the IME without reporting a bottom inset.
+        return dp(compact() ? 44 : 52);
     }
 
     private void configureGlass() {
@@ -254,8 +259,16 @@ public final class CristalIme extends InputMethodService {
         LinearLayout row = row();
         addKey(row, textKey(letters ? "123" : "ABC", letters ? "Números" : "Letras", 15,
                 false, true, () -> setLayer(letters ? Layer.NUMBERS : Layer.LETTERS)), 2.05f);
+        boolean sidePunctuation = letters
+                && Ui.settings(this).getBoolean(Ui.SIDE_PUNCTUATION, false);
+        if (sidePunctuation) {
+            addKey(row, textKey(",", "Coma", 20, false, false, () -> insert(",")), 1);
+        }
         addKey(row, textKey("espacio", "Espacio", 15, false, false,
-                () -> insert(" ")), 4.65f);
+                () -> insert(" ")), sidePunctuation ? 3.65f : 4.65f);
+        if (sidePunctuation) {
+            addKey(row, textKey(".", "Punto", 20, false, false, () -> insert(".")), 1);
+        }
         addKey(row, enterKey(), 2.05f);
     }
 

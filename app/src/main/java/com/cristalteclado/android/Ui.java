@@ -13,6 +13,7 @@ import android.widget.TextView;
 final class Ui {
     static final String THEME = "theme";
     static final String KEY_HEIGHT = "key_height_dp";
+    static final String SIDE_PUNCTUATION = "side_punctuation";
     static final int DEFAULT_HEIGHT = 40;
     static final int MIN_HEIGHT = 32;
     static final int MAX_HEIGHT = 54;
