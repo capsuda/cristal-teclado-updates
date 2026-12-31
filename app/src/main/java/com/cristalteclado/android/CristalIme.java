@@ -510,10 +510,18 @@ public final class CristalIme extends InputMethodService {
     private void showAlternatives(View anchor, List<String> options) {
         closePopup();
         LinearLayout tray = horizontal();
-        tray.setPadding(dp(4), dp(4), dp(4), dp(4));
+        boolean letterVariants = layer == Layer.LETTERS;
+        int padding = dp(letterVariants ? 5 : 4);
+        int gap = letterVariants ? dp(5) : 0;
+        int edge = dp(4);
+        int parentWidth = surface.getWidth();
+        int spacing = 2 * padding + gap * (options.size() - 1);
+        int keyWidth = Math.min(dp(39),
+                Math.max(1, (parentWidth - 2 * edge - spacing) / options.size()));
+        int keyHeight = dp(40);
+        tray.setPadding(padding, padding, padding, padding);
         tray.setBackground(Ui.surface(this, Ui.dark(this) ? 0xff333336 : 0xffefedef,
                 13, Color.TRANSPARENT));
-        int size = dp(39);
         for (String value : options) {
             EmojiCatalog.Entry entry = layer == Layer.EMOJI ? catalog().get(value) : null;
             Runnable choose = () -> {
@@ -528,15 +536,16 @@ public final class CristalIme extends InputMethodService {
                 key = emojiArt(entry, 27);
                 style(key, entry.description, false, false, choose);
             }
-            tray.addView(key, new LinearLayout.LayoutParams(size, dp(40)));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(keyWidth, keyHeight);
+            if (tray.getChildCount() > 0) params.leftMargin = gap;
+            tray.addView(key, params);
         }
-        int width = size * options.size() + dp(8);
-        int height = dp(48);
+        int width = keyWidth * options.size() + spacing;
+        int height = keyHeight + 2 * padding;
         int[] location = new int[2];
         anchor.getLocationInWindow(location);
-        int parentWidth = surface.getWidth();
-        int left = Math.max(dp(4),
-                Math.min(parentWidth - width - dp(4), location[0] + (anchor.getWidth() - width) / 2));
+        int left = Math.max(edge,
+                Math.min(parentWidth - width - edge, location[0] + (anchor.getWidth() - width) / 2));
         popup = new PopupWindow(tray, width, height, true);
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         popup.setOutsideTouchable(true);
