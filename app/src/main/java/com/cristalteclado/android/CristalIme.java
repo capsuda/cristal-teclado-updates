@@ -9,6 +9,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.icu.text.BreakIterator;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
@@ -36,7 +37,9 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 public final class CristalIme extends InputMethodService {
@@ -48,6 +51,9 @@ public final class CristalIme extends InputMethodService {
     private enum Shift { LOWER, UPPER, LOCKED }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable refreshSuggestions = this::updateSuggestions;
+    private final Map<Character, TextView> letterKeys = new LinkedHashMap<>();
+    private KeyIcon shiftKey;
     private final Runnable repeatDelete = new Runnable() {
         @Override public void run() {
             delete();
@@ -144,6 +150,7 @@ public final class CristalIme extends InputMethodService {
 
     @Override public void onFinishInputView(boolean finishingInput) {
         handler.removeCallbacks(repeatDelete);
+        handler.removeCallbacks(refreshSuggestions);
         deleteRepeating = false;
         closePopup();
         returnToLettersOnSpace = false;
@@ -212,7 +219,10 @@ public final class CristalIme extends InputMethodService {
 
     private void render() {
         if (surface == null) return;
+        handler.removeCallbacks(refreshSuggestions);
         surface.removeAllViews();
+        letterKeys.clear();
+        shiftKey = null;
         strip = null;
         visibleSuggestions = null;
         if (layer == Layer.EMOJI) {
@@ -228,19 +238,19 @@ public final class CristalIme extends InputMethodService {
     }
 
     private void renderKeys() {
-        body.removeAllViews();
         boolean letters = layer == Layer.LETTERS;
         if (letters) {
             letters("qwertyuiop");
             letters("asdfghjklñ");
             LinearLayout row = row();
-            KeyIcon.Type symbol = switch (shift) {
-                case LOWER -> KeyIcon.Type.SHIFT;
-                case UPPER -> KeyIcon.Type.UPPER;
-                case LOCKED -> KeyIcon.Type.LOCKED;
-            };
-            addKey(row, icon(symbol, "Mayúsculas", false, shift == Shift.LOWER,
-                    this::toggleShift), 1.24f);
+            shiftKey = new KeyIcon(this, shiftIcon(), ink(), compact() ? 19 : 23);
+            StateListDrawable shiftBackground = new StateListDrawable();
+            shiftBackground.addState(new int[]{android.R.attr.state_selected}, keyBackground(false, false));
+            shiftBackground.addState(new int[]{}, keyBackground(false, true));
+            shiftKey.setBackground(shiftBackground);
+            shiftKey.setSelected(shift != Shift.LOWER);
+            bind(shiftKey, "Mayúsculas", this::toggleShift);
+            addKey(row, shiftKey, 1.24f);
             for (char letter : "zxcvbnm".toCharArray()) addLetter(row, letter);
             addKey(row, deleteKey(), 1.24f);
         } else {
@@ -285,9 +295,10 @@ public final class CristalIme extends InputMethodService {
     }
 
     private void addLetter(LinearLayout row, char letter) {
-        boolean caps = shift != Shift.LOWER;
-        String value = caps ? String.valueOf(Character.toUpperCase(letter)) : String.valueOf(letter);
-        TextView key = characterKey(value);
+        String value = letterLabel(letter);
+        TextView key = textKey(value, value, compact() ? 20 : 23, false, false,
+                () -> insert(letterLabel(letter)));
+        letterKeys.put(letter, key);
         String accents = switch (letter) {
             case 'a' -> "áàäâã";
             case 'e' -> "éèëê";
@@ -299,11 +310,11 @@ public final class CristalIme extends InputMethodService {
             default -> "";
         };
         if (!accents.isEmpty()) {
-            List<String> options = new ArrayList<>();
-            for (char alternate : accents.toCharArray()) {
-                options.add(String.valueOf(caps ? Character.toUpperCase(alternate) : alternate));
-            }
             key.setOnLongClickListener(view -> {
+                List<String> options = new ArrayList<>();
+                for (char alternate : accents.toCharArray()) {
+                    options.add(letterLabel(alternate));
+                }
                 showAlternatives(key, options);
                 return true;
             });
@@ -570,22 +581,49 @@ public final class CristalIme extends InputMethodService {
         render();
     }
 
+    private String letterLabel(char letter) {
+        return String.valueOf(shift == Shift.LOWER ? letter : Character.toUpperCase(letter));
+    }
+
+    private KeyIcon.Type shiftIcon() {
+        return switch (shift) {
+            case LOWER -> KeyIcon.Type.SHIFT;
+            case UPPER -> KeyIcon.Type.UPPER;
+            case LOCKED -> KeyIcon.Type.LOCKED;
+        };
+    }
+
+    private void setShift(Shift next) {
+        if (shift == next) return;
+        shift = next;
+        // Keep the original views attached so an in-progress tap can finish on its key.
+        for (Map.Entry<Character, TextView> entry : letterKeys.entrySet()) {
+            String value = letterLabel(entry.getKey());
+            TextView key = entry.getValue();
+            key.setText(value);
+            key.setContentDescription(value);
+        }
+        if (shiftKey != null) {
+            shiftKey.setType(shiftIcon());
+            shiftKey.setSelected(shift != Shift.LOWER);
+        }
+    }
+
     private void toggleShift() {
         long now = SystemClock.uptimeMillis();
+        Shift next;
         if (shift == Shift.LOCKED) {
-            shift = Shift.LOWER;
-            manualLower = true;
+            next = Shift.LOWER;
             lastShiftTap = 0;
         } else if (lastShiftTap != 0 && now - lastShiftTap < 320) {
-            shift = Shift.LOCKED;
-            manualLower = false;
+            next = Shift.LOCKED;
             lastShiftTap = 0;
         } else {
-            shift = shift == Shift.LOWER ? Shift.UPPER : Shift.LOWER;
-            manualLower = shift == Shift.LOWER;
+            next = shift == Shift.LOWER ? Shift.UPPER : Shift.LOWER;
             lastShiftTap = now;
         }
-        renderKeys();
+        manualLower = next == Shift.LOWER;
+        setShift(next);
     }
 
     private boolean usesNumericLayout(EditorInfo info) {
@@ -631,10 +669,7 @@ public final class CristalIme extends InputMethodService {
                     | InputType.TYPE_TEXT_FLAG_CAP_WORDS | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
             if (modes != 0 && connection.getCursorCapsMode(modes) != 0) wanted = Shift.UPPER;
         }
-        if (wanted != shift) {
-            shift = wanted;
-            if (body != null && body.getParent() == surface) renderKeys();
-        }
+        setShift(wanted);
     }
 
     private void insertEmoji(EmojiCatalog.Entry entry) {
@@ -668,9 +703,8 @@ public final class CristalIme extends InputMethodService {
         if (accepted) returnToLettersOnSpace = false;
         lastShiftTap = 0;
         manualLower = false;
-        if (shift == Shift.UPPER && layer == Layer.LETTERS) {
-            shift = Shift.LOWER;
-            if (body != null && body.getParent() == surface) renderKeys();
+        if (accepted && shift == Shift.UPPER && layer == Layer.LETTERS) {
+            setShift(Shift.LOWER);
         }
         refreshTyping();
         return accepted;
@@ -712,7 +746,8 @@ public final class CristalIme extends InputMethodService {
     private void refreshTyping() {
         if (layer != Layer.EMOJI) {
             if (!deleteRepeating) applyAutoShift();
-            updateSuggestions();
+            handler.removeCallbacks(refreshSuggestions);
+            handler.postDelayed(refreshSuggestions, 32);
         }
     }
 
@@ -778,13 +813,17 @@ public final class CristalIme extends InputMethodService {
     }
 
     private void style(View key, String name, boolean primary, boolean control, Runnable action) {
+        key.setBackground(keyBackground(primary, control));
+        bind(key, name, action);
+    }
+
+    private Drawable keyBackground(boolean primary, boolean control) {
         boolean night = Ui.dark(this);
         int base = primary ? 0xff176cce : control
                 ? (night ? 0xf0464649 : 0xffa9afbd)
                 : (night ? 0xf0666669 : 0xfffcfcfd);
         int pressed = primary ? 0xff1856a4 : night ? 0xff83838a : 0xffd3d7df;
-        key.setBackground(Ui.touchSurface(this, base, pressed, 7, Color.TRANSPARENT));
-        bind(key, name, action);
+        return Ui.touchSurface(this, base, pressed, 7, Color.TRANSPARENT);
     }
 
     private void bind(View key, String name, Runnable action) {

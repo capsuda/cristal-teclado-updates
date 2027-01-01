@@ -48,5 +48,5 @@ if [[ ! -s "$keystore" ]]; then
         -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Cristal Teclado Debug"
 fi
 "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$key_alias" --ks-pass env:CRISTAL_KEYSTORE_PASSWORD \
-    --out "$dist/cristal-teclado-0.1.12.apk" "$build/aligned.apk"
-"$tools/apksigner" verify --verbose "$dist/cristal-teclado-0.1.12.apk"
+    --out "$dist/cristal-teclado-0.1.13.apk" "$build/aligned.apk"
+"$tools/apksigner" verify --verbose "$dist/cristal-teclado-0.1.13.apk"

@@ -11,7 +11,7 @@ final class KeyIcon extends View {
 
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
-    private final Type type;
+    private Type type;
     private final int size;
 
     KeyIcon(Context context, Type type, int color, int size) {
@@ -22,6 +22,12 @@ final class KeyIcon extends View {
         pen.setStrokeWidth(1.7f);
         pen.setStrokeCap(Paint.Cap.ROUND);
         pen.setStrokeJoin(Paint.Join.ROUND);
+    }
+
+    void setType(Type next) {
+        if (type == next) return;
+        type = next;
+        invalidate();
     }
 
     @Override protected void onDraw(Canvas canvas) {
