@@ -69,11 +69,13 @@ final class SpanishWords {
 
     private static final java.util.regex.Pattern MARKS = java.util.regex.Pattern.compile("\\p{M}+");
 
-    private static String normalize(String word) {
+    static String normalize(String word) {
         String lowercase = word.toLowerCase(SPANISH).replace("ñ", "\u0001");
         return MARKS.matcher(Normalizer.normalize(lowercase, Normalizer.Form.NFD))
                 .replaceAll("").replace("\u0001", "ñ");
     }
+
+    static String[] words() { return WORDS; }
 
     private SpanishWords() {}
 }

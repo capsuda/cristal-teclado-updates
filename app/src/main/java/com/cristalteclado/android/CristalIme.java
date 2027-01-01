@@ -1,6 +1,26 @@
 package com.cristalteclado.android;
 
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.ResultReceiver;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.provider.ContactsContract;
+import android.view.HapticFeedbackConstants;
+import android.view.inputmethod.InputContentInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -42,6 +62,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
+import static com.cristalteclado.android.KeyboardPrefs.Flag.*;
+import static com.cristalteclado.android.KeyboardPrefs.Value.*;
+
 public final class CristalIme extends InputMethodService {
     private static final int RECENT_EMOJI_GROUP = -1;
     private static final String[] LIGHT_EMOJI = { "😀", "😘", "😂", "😍", "🥹", "🤣", "😎", "🥳", "😉" };
@@ -64,16 +87,35 @@ public final class CristalIme extends InputMethodService {
         blurAvailable = enabled;
         configureGlass();
     };
-    private final SharedPreferences.OnSharedPreferenceChangeListener themeListener =
+    private final SharedPreferences.OnSharedPreferenceChangeListener settingsListener =
             (settings, key) -> {
-                if (Ui.THEME.equals(key)) {
-                    configureGlass();
-                    render();
-                } else if (Ui.KEY_HEIGHT.equals(key) || Ui.SIDE_PUNCTUATION.equals(key)) {
+                if (Ui.THEME.equals(key)) configureGlass();
+                if (key == null || CAPS.name().equals(key)) applyAutoShift();
+                if (key == null || (!"recent_emojis".equals(key) && !key.startsWith("profile"))) {
                     closePopup();
                     render();
                 }
             };
+    private KeyboardPrefs prefs;
+    private Predictions predictions;
+    private GestureSurface touchSurface;
+    private PopupWindow keyPreview;
+    private View previewAnchor;
+    private int editorGeneration;
+    private long lastSpace;
+    private boolean smartReplies;
+    private boolean mediaPanel;
+    private EmojiCatalog.Entry stickerBase;
+    private long clipboardRefresh;
+    private InputConnection pendingVoiceConnection;
+    private String pendingVoice;
+    private long voiceDeadline;
+    private final List<Suggestion> suggestions = new ArrayList<>();
+    private static final class Suggestion {
+        final String label;
+        final Runnable action;
+        Suggestion(String label, Runnable action) { this.label = label; this.action = action; }
+    }
     private Layer layer = Layer.LETTERS;
     private Shift shift = Shift.LOWER;
     private long lastShiftTap;
@@ -81,6 +123,7 @@ public final class CristalIme extends InputMethodService {
     private boolean blurAvailable;
     private boolean deleteRepeating;
     private boolean returnToLettersOnSpace;
+    private boolean symbolAddedSpace;
     private int emojiGroup;
     private EmojiCatalog emojiCatalog;
     private LinearLayout surface;
@@ -93,7 +136,9 @@ public final class CristalIme extends InputMethodService {
         setTheme(R.style.CristalIme);
         super.onCreate();
         getWindow().getWindow().setFormat(PixelFormat.TRANSLUCENT);
-        Ui.settings(this).registerOnSharedPreferenceChangeListener(themeListener);
+        prefs = new KeyboardPrefs(this);
+        predictions = new Predictions(prefs);
+        Ui.settings(this).registerOnSharedPreferenceChangeListener(settingsListener);
         if (Build.VERSION.SDK_INT >= 31) {
             WindowManager manager = getSystemService(WindowManager.class);
             blurAvailable = manager.isCrossWindowBlurEnabled();
@@ -104,7 +149,9 @@ public final class CristalIme extends InputMethodService {
     @Override public void onDestroy() {
         closePopup();
         handler.removeCallbacksAndMessages(null);
-        Ui.settings(this).unregisterOnSharedPreferenceChangeListener(themeListener);
+        mediaExecutor.shutdownNow();
+        stopClipboardListener();
+        Ui.settings(this).unregisterOnSharedPreferenceChangeListener(settingsListener);
         if (Build.VERSION.SDK_INT >= 31) {
             getSystemService(WindowManager.class).removeCrossWindowBlurEnabledListener(blurListener);
         }
@@ -116,7 +163,8 @@ public final class CristalIme extends InputMethodService {
     }
 
     @Override public View onCreateInputView() {
-        surface = new LinearLayout(this);
+        touchSurface = new GestureSurface();
+        surface = touchSurface;
         surface.setOrientation(LinearLayout.VERTICAL);
         surface.setPadding(dp(6), dp(6), dp(6), minimumBottomPadding());
         surface.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
@@ -132,8 +180,18 @@ public final class CristalIme extends InputMethodService {
         return surface;
     }
 
+    @Override public void onStartInput(EditorInfo info, boolean restarting) {
+        super.onStartInput(info, restarting);
+        if (!restarting) editorGeneration++;
+    }
+
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
+        if (!clipboardListening) {
+            getSystemService(android.content.ClipboardManager.class)
+                    .addPrimaryClipChangedListener(clipChange);
+            clipboardListening = true;
+        }
         UpdateChannel.refreshProfile(this);
         if (!restarting) {
             layer = usesNumericLayout(info) ? Layer.NUMBERS : Layer.LETTERS;
@@ -142,13 +200,26 @@ public final class CristalIme extends InputMethodService {
             manualLower = false;
             lastShiftTap = 0;
             emojiGroup = 0;
+            mediaPanel = false;
+            smartReplies = false;
+            stickerBase = null;
+            lastSpace = 0;
         }
         applyAutoShift();
         configureGlass();
         render();
+        if (pendingVoice != null && pendingVoiceConnection == getCurrentInputConnection()
+                && SystemClock.uptimeMillis() < voiceDeadline && allowsEmoji()) {
+            insert(pendingVoice);
+        }
+        pendingVoice = null;
+        pendingVoiceConnection = null;
     }
 
     @Override public void onFinishInputView(boolean finishingInput) {
+        stopClipboardListener();
+        hideKeyPreview();
+        clipboardSuggestions = Collections.emptyList();
         handler.removeCallbacks(repeatDelete);
         handler.removeCallbacks(refreshSuggestions);
         deleteRepeating = false;
@@ -219,20 +290,33 @@ public final class CristalIme extends InputMethodService {
 
     private void render() {
         if (surface == null) return;
+        hideKeyPreview();
+        touchSurface.resetGesture();
         handler.removeCallbacks(refreshSuggestions);
         surface.removeAllViews();
         letterKeys.clear();
         shiftKey = null;
         strip = null;
         visibleSuggestions = null;
+        suggestions.clear();
+        clipboardRefresh = 0;
         if (layer == Layer.EMOJI) {
             renderEmojis();
             return;
         }
-        if (allowsEmoji()) renderTopStrip();
+        boolean quickEmoji = prefs.on(QUICK_EMOJI)
+                || layer != Layer.LETTERS && prefs.on(SYMBOL_EMOJI);
+        if (allowsEmoji() && (prefs.on(STRIP) || prefs.on(VOICE))) renderTopStrip();
+        if (allowsEmoji() && quickEmoji) renderEmojiShortcuts();
         body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        surface.addView(body, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(-1, -2);
+        if (!compact() && prefs.get(HAND) != 0) {
+            int inset = Math.min(dp(70), getResources().getDisplayMetrics().widthPixels / 6);
+            if (prefs.get(HAND) == 1) bodyParams.rightMargin = inset;
+            else bodyParams.leftMargin = inset;
+        }
+        surface.addView(body, bodyParams);
         renderKeys();
         updateSuggestions();
     }
@@ -240,8 +324,12 @@ public final class CristalIme extends InputMethodService {
     private void renderKeys() {
         boolean letters = layer == Layer.LETTERS;
         if (letters) {
+            EditorInfo info = getCurrentInputEditorInfo();
+            if (info != null && sensitive(info) ? prefs.on(PASSWORD_NUMBERS) : prefs.on(NUMBERS)) {
+                characters(new String[]{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"});
+            }
             letters("qwertyuiop");
-            letters("asdfghjklñ");
+            letters(predictions.spanish() ? "asdfghjklñ" : "asdfghjkl");
             LinearLayout row = row();
             shiftKey = new KeyIcon(this, shiftIcon(), ink(), compact() ? 19 : 23);
             StateListDrawable shiftBackground = new StateListDrawable();
@@ -271,21 +359,27 @@ public final class CristalIme extends InputMethodService {
         LinearLayout row = row();
         addKey(row, textKey(letters ? "123" : "ABC", letters ? "Números" : "Letras", 15,
                 false, true, () -> setLayer(letters ? Layer.NUMBERS : Layer.LETTERS)), 2.05f);
-        boolean sidePunctuation = letters
-                && Ui.settings(this).getBoolean(Ui.SIDE_PUNCTUATION, false);
-        if (sidePunctuation) {
-            addKey(row, textKey(",", "Coma", 20, false, false, () -> insert(",")), 1);
+        if (allowsEmoji() && prefs.on(EMOJI_KEY) && (letters || prefs.on(SYMBOL_EMOJI))) {
+            addKey(row, icon(KeyIcon.Type.EMOJI, "Emojis", false, true,
+                    () -> setLayer(Layer.EMOJI)), 1.25f);
         }
-        addKey(row, textKey("espacio", "Espacio", 15, false, false,
-                this::insertSpace), sidePunctuation ? 3.65f : 4.65f);
-        if (sidePunctuation) {
-            addKey(row, textKey(".", "Punto", 20, false, false, () -> insert(".")), 1);
+        if (prefs.on(LANGUAGE_KEY) && prefs.languages().size() > 1) {
+            View language = textKey("◎", "Cambiar idioma", 19, false, true, this::nextLanguage);
+            language.setOnLongClickListener(view -> { showLanguages(view); return true; });
+            addKey(row, language, 1.15f);
         }
+        if (letters && prefs.on(COMMA)) addKey(row, characterKey(","), 1);
+        String spaceName = predictions.spanish() ? "espacio" : "space";
+        View space = textKey(spaceName, "Espacio", 15, false, false, this::insertSpace);
+        bindGesture(space, this::insertSpace, this::showLanguages, Gesture.SPACE);
+        addKey(row, space, 4.65f);
+        if (letters && prefs.on(PERIOD)) addKey(row, characterKey("."), 1);
         addKey(row, enterKey(), 2.05f);
     }
 
     private void letters(String values) {
         LinearLayout row = row();
+        if (values.length() == 9) row.setPadding(dp(15), 0, dp(15), 0);
         for (char letter : values.toCharArray()) addLetter(row, letter);
     }
 
@@ -309,47 +403,43 @@ public final class CristalIme extends InputMethodService {
             case 'c' -> "ç";
             default -> "";
         };
-        if (!accents.isEmpty()) {
-            key.setOnLongClickListener(view -> {
-                List<String> options = new ArrayList<>();
-                for (char alternate : accents.toCharArray()) {
-                    options.add(letterLabel(alternate));
-                }
-                showAlternatives(key, options);
-                return true;
-            });
-        }
+        String symbol = symbolFor(letter);
+        int digitIndex = "qwertyuiop".indexOf(letter);
+        java.util.function.Consumer<View> hold = anchor -> {
+            List<String> options = new ArrayList<>();
+            if (prefs.on(HOLD_NUMBERS) && digitIndex >= 0) {
+                options.add(String.valueOf("1234567890".charAt(digitIndex)));
+            }
+            if (prefs.on(HOLD_SYMBOLS) && !symbol.isEmpty()) options.add(symbol);
+            for (char alternate : accents.toCharArray()) options.add(letterLabel(alternate));
+            if (options.size() == 1 && accents.isEmpty()) insertPunctuation(options.get(0));
+            else if (!options.isEmpty()) showAlternatives(anchor, options);
+        };
+        boolean alternatives = !accents.isEmpty() || prefs.on(HOLD_NUMBERS) && digitIndex >= 0
+                || prefs.on(HOLD_SYMBOLS) && !symbol.isEmpty();
+        key.setTag(letter);
+        bindGesture(key, () -> insert(letterLabel(letter)), alternatives ? hold : null,
+                Gesture.LETTER);
         addKey(row, key, 1);
     }
 
     private TextView characterKey(String value) {
         return textKey(value, value, compact() ? 20 : 23, false, false, () -> {
-            if (insert(value) && (layer == Layer.NUMBERS || layer == Layer.SYMBOLS)
+            if (insertPunctuation(value) && (layer == Layer.NUMBERS || layer == Layer.SYMBOLS)
                     && !Character.isDigit(value.codePointAt(0))
                     && !usesNumericLayout(getCurrentInputEditorInfo())) {
                 returnToLettersOnSpace = true;
+                symbolAddedSpace = autoSpace(value);
             }
         });
     }
 
     private View deleteKey() {
         View key = icon(KeyIcon.Type.DELETE, "Borrar", false, true, this::delete);
-        key.setOnLongClickListener(view -> {
+        bindGesture(key, this::delete, view -> {
             deleteRepeating = true;
             repeatDelete.run();
-            return true;
-        });
-        key.setOnTouchListener((view, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_UP
-                    || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                handler.removeCallbacks(repeatDelete);
-                if (deleteRepeating) {
-                    deleteRepeating = false;
-                    handler.post(this::refreshTyping);
-                }
-            }
-            return false;
-        });
+        }, Gesture.DELETE);
         return key;
     }
 
@@ -372,28 +462,55 @@ public final class CristalIme extends InputMethodService {
                     textKey("Enviar", "Enviar", 13, true, false, this::enter);
             case EditorInfo.IME_ACTION_DONE ->
                     textKey("Listo", "Listo", 13, true, false, this::enter);
-            default -> textKey("intro", "Intro", 15, !Ui.dark(this), Ui.dark(this), this::enter);
+            default -> textKey(predictions.spanish() ? "intro" : "return", "Intro", 15,
+                    !Ui.dark(this), Ui.dark(this), this::enter);
         };
     }
 
     private void renderTopStrip() {
         LinearLayout toolbar = horizontal();
-        View picker = new KeyIcon(this, KeyIcon.Type.EMOJI, ink(), compact() ? 21 : 24);
-        bind(picker, "Emojis", () -> setLayer(Layer.EMOJI));
-        toolbar.addView(picker, new LinearLayout.LayoutParams(dp(38), -1));
-        strip = horizontal();
-        toolbar.addView(strip, new LinearLayout.LayoutParams(0, -1, 1));
-        addBlock(surface, toolbar, compact() ? 32 : 40);
-        if (layer != Layer.LETTERS) {
-            String[] shortcuts = Ui.dark(this) ? DARK_EMOJI : LIGHT_EMOJI;
-            for (String glyph : shortcuts) {
-                EmojiCatalog.Entry entry = catalog().get(glyph);
-                if (entry == null) continue;
-                EmojiArt emoji = emojiArt(entry, compact() ? 23 : 31);
-                bind(emoji, entry.description, () -> insertEmoji(entry));
-                strip.addView(emoji, new LinearLayout.LayoutParams(0, -1, 1));
-            }
+        if (prefs.on(VOICE)) {
+            View voice = icon(KeyIcon.Type.MICROPHONE, "Dictar", false, true, this::startVoice);
+            toolbar.addView(voice, new LinearLayout.LayoutParams(dp(38), -1));
         }
+        if (prefs.on(STRIP)) {
+            strip = horizontal();
+            toolbar.addView(strip, new LinearLayout.LayoutParams(0, -1, 1));
+        }
+        if (prefs.on(STRIP) || prefs.on(VOICE)) addBlock(surface, toolbar, compact() ? 32 : 38);
+    }
+
+    private void renderEmojiShortcuts() {
+        LinearLayout shortcutsRow = horizontal();
+        String[] shortcuts = Ui.dark(this) ? DARK_EMOJI : LIGHT_EMOJI;
+        for (String glyph : shortcuts) {
+            EmojiCatalog.Entry entry = catalog().get(glyph);
+            if (entry == null) continue;
+            EmojiArt emoji = emojiArt(entry, compact() ? 23 : 31);
+            bind(emoji, entry.description, () -> insertEmoji(entry));
+            shortcutsRow.addView(emoji, new LinearLayout.LayoutParams(0, -1, 1));
+        }
+        addBlock(surface, shortcutsRow, compact() ? 32 : 38);
+    }
+
+    private void nextLanguage() {
+        List<KeyboardPrefs.Language> enabled = prefs.languages();
+        int next = (enabled.indexOf(prefs.language()) + 1) % enabled.size();
+        prefs.select(enabled.get(next));
+    }
+
+    private void showLanguages(View anchor) {
+        if (prefs.languages().size() < 2) return;
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
+        for (KeyboardPrefs.Language language : prefs.languages()) {
+            menu.getMenu().add(0, language.ordinal(), 0, language.label)
+                    .setCheckable(true).setChecked(language == prefs.language());
+        }
+        menu.setOnMenuItemClickListener(item -> {
+            prefs.select(KeyboardPrefs.Language.values()[item.getItemId()]);
+            return true;
+        });
+        menu.show();
     }
 
     private EmojiCatalog catalog() {
@@ -402,7 +519,7 @@ public final class CristalIme extends InputMethodService {
     }
 
     private EmojiArt emojiArt(EmojiCatalog.Entry entry, int size) {
-        EmojiArt view = new EmojiArt(this, size);
+        EmojiArt view = new EmojiArt(this, emojiSize(size));
         if (entry != null) {
             view.show(catalog().picture(entry));
             view.setContentDescription(entry.description);
@@ -414,6 +531,10 @@ public final class CristalIme extends InputMethodService {
         if (catalog().groups.isEmpty()) {
             layer = Layer.LETTERS;
             render();
+            return;
+        }
+        if (mediaPanel) {
+            renderMedia();
             return;
         }
         boolean recentSelected = emojiGroup == RECENT_EMOJI_GROUP;
@@ -463,7 +584,11 @@ public final class CristalIme extends InputMethodService {
                 () -> setLayer(Layer.LETTERS)), 1.25f);
         TextView category = Ui.label(this, categoryName, 13, muted());
         category.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        addKey(actions, category, 6);
+        addKey(actions, category, 4);
+        if (prefs.on(STICKERS) || prefs.on(GIFS)) {
+            addKey(actions, textKey("Explorar", "Explorar stickers y GIFs", 13, false, true,
+                    () -> { mediaPanel = true; render(); }), 2.25f);
+        }
         addKey(actions, deleteKey(), 1.25f);
     }
 
@@ -508,7 +633,7 @@ public final class CristalIme extends InputMethodService {
         @Override public long getItemId(int position) { return position; }
 
         @Override public View getView(int position, View recycled, ViewGroup parent) {
-            EmojiArt item = recycled == null ? new EmojiArt(CristalIme.this, compact() ? 26 : 33)
+            EmojiArt item = recycled == null ? new EmojiArt(CristalIme.this, emojiSize(compact() ? 26 : 33))
                     : (EmojiArt) recycled;
             item.setLayoutParams(new GridView.LayoutParams(-1, dp(compact() ? 34 : 43)));
             EmojiCatalog.Entry entry = getItem(position);
@@ -537,7 +662,7 @@ public final class CristalIme extends InputMethodService {
             EmojiCatalog.Entry entry = layer == Layer.EMOJI ? catalog().get(value) : null;
             Runnable choose = () -> {
                 closePopup();
-                if (entry == null) insert(value);
+                if (entry == null) insertPunctuation(value);
                 else insertEmoji(entry);
             };
             View key;
@@ -575,6 +700,7 @@ public final class CristalIme extends InputMethodService {
     private void setLayer(Layer next) {
         closePopup();
         layer = next;
+        if (next != Layer.EMOJI) { mediaPanel = false; stickerBase = null; }
         returnToLettersOnSpace = false;
         manualLower = false;
         applyAutoShift();
@@ -659,7 +785,12 @@ public final class CristalIme extends InputMethodService {
     }
 
     private void applyAutoShift() {
-        if (layer != Layer.LETTERS || manualLower || shift == Shift.LOCKED) return;
+        if (layer != Layer.LETTERS || manualLower || shift == Shift.LOCKED
+                || shift == Shift.UPPER && lastShiftTap != 0) return;
+        if (!prefs.on(CAPS)) {
+            setShift(Shift.LOWER);
+            return;
+        }
         InputConnection connection = getCurrentInputConnection();
         EditorInfo info = getCurrentInputEditorInfo();
         Shift wanted = Shift.LOWER;
@@ -684,9 +815,58 @@ public final class CristalIme extends InputMethodService {
         }
     }
 
+    private boolean insertPunctuation(String value) {
+        boolean addSpace = autoSpace(value);
+        return insert(addSpace ? value + " " : value);
+    }
+
+    private boolean autoSpace(String value) {
+        return prefs.on(AUTO_SPACE) && suggestionsAllowed()
+                && value.length() == 1 && ".,;:?!".contains(value);
+    }
+
     private void insertSpace() {
         boolean returnToLetters = returnToLettersOnSpace;
-        if (insert(" ") && returnToLetters) setLayer(Layer.LETTERS);
+        if (returnToLetters && symbolAddedSpace) {
+            setLayer(Layer.LETTERS);
+            return;
+        }
+        InputConnection connection = getCurrentInputConnection();
+        long now = SystemClock.uptimeMillis();
+        if (layer == Layer.LETTERS && connection != null && suggestionsAllowed()) {
+            CharSequence before = connection.getTextBeforeCursor(80, 0);
+            if (prefs.on(DOUBLE_SPACE) && lastSpace > 0 && now - lastSpace <= 500
+                    && before != null && before.length() >= 2
+                    && before.charAt(before.length() - 1) == ' '
+                    && Character.isLetterOrDigit(before.charAt(before.length() - 2))
+                    && TextUtils.isEmpty(connection.getSelectedText(0))) {
+                connection.beginBatchEdit();
+                try {
+                    if (connection.deleteSurroundingText(1, 0)) {
+                        insert(". ");
+                        return;
+                    }
+                } finally { connection.endBatchEdit(); }
+            }
+            if (prefs.on(CORRECT) && TextUtils.isEmpty(connection.getSelectedText(0))) {
+                String word = SpanishWords.prefix(before);
+                String corrected = predictions.correction(word);
+                if (!corrected.equals(word)) {
+                    connection.beginBatchEdit();
+                    try {
+                        if (connection.deleteSurroundingText(word.length(), 0)) {
+                            insert(corrected + " ");
+                            lastSpace = now;
+                            return;
+                        }
+                    } finally { connection.endBatchEdit(); }
+                }
+            }
+        }
+        if (insert(" ")) {
+            lastSpace = now;
+            if (returnToLetters) setLayer(Layer.LETTERS);
+        }
     }
 
     private boolean insert(String value) {
@@ -701,6 +881,8 @@ public final class CristalIme extends InputMethodService {
             accepted = connection.commitText(value, 1);
         }
         if (accepted) returnToLettersOnSpace = false;
+        lastSpace = 0;
+        smartReplies = false;
         lastShiftTap = 0;
         manualLower = false;
         if (accepted && shift == Shift.UPPER && layer == Layer.LETTERS) {
@@ -718,6 +900,7 @@ public final class CristalIme extends InputMethodService {
 
     private void delete() {
         returnToLettersOnSpace = false;
+        lastSpace = 0;
         InputConnection connection = getCurrentInputConnection();
         if (connection == null) return;
         EditorInfo info = getCurrentInputEditorInfo();
@@ -756,28 +939,104 @@ public final class CristalIme extends InputMethodService {
     }
 
     private void updateSuggestions() {
-        if (strip == null || layer != Layer.LETTERS) return;
+        if (strip == null || !prefs.on(STRIP)) return;
         InputConnection connection = getCurrentInputConnection();
-        String prefix = connection != null && suggestionsAllowed()
-                ? currentPrefix(connection) : "";
-        List<String> values = prefix.isEmpty()
-                ? Collections.emptyList() : SpanishWords.suggest(prefix);
-        if (values.equals(visibleSuggestions)) return;
-        visibleSuggestions = values;
+        if (connection == null || !suggestionsAllowed()) {
+            strip.removeAllViews();
+            visibleSuggestions = null;
+            return;
+        }
+        CharSequence before = connection.getTextBeforeCursor(80, 0);
+        String prefix = layer == Layer.LETTERS ? SpanishWords.prefix(before) : "";
+        String previous = before == null ? "" : SpanishWords.prefix(before.toString().trim());
+        List<Suggestion> values = new ArrayList<>();
+        boolean privateEditor = (getCurrentInputEditorInfo().imeOptions
+                & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
+        if (!prefix.isEmpty()) {
+            for (String word : predictions.complete(prefix, prefs.on(WORDS))) {
+                values.add(new Suggestion(word, () -> suggest(word)));
+            }
+            if (prefs.on(CONTACTS) && !privateEditor && prefix.length() >= 2) {
+                String contact = contact(prefix);
+                if (!contact.isEmpty()) {
+                    values.add(0, new Suggestion(contact, () -> suggest(contact)));
+                }
+            }
+        } else if (layer == Layer.LETTERS) {
+            if (prefs.on(COMPOSE)) {
+                String phrase = predictions.phrase(previous);
+                if (!phrase.isEmpty()) values.add(new Suggestion(phrase, () -> suggest(phrase)));
+            }
+            if (smartReplies) {
+                for (String reply : predictions.replies()) {
+                    values.add(new Suggestion(reply, () -> suggest(reply)));
+                }
+            } else if (prefs.on(REPLIES) && previous.isEmpty()) {
+                values.add(new Suggestion("Respuestas", () -> {
+                    smartReplies = true;
+                    updateSuggestions();
+                }));
+            }
+            if (prefs.on(NEXT_WORD) && !previous.isEmpty()) {
+                for (String word : predictions.next(previous)) {
+                    values.add(new Suggestion(word, () -> suggest(word)));
+                }
+            }
+            if (!privateEditor) addClipboardSuggestions(values);
+        }
+        boolean onSymbols = layer == Layer.NUMBERS || layer == Layer.SYMBOLS;
+        if (onSymbols && prefs.on(SUGGEST_EMOJI)) {
+            for (String glyph : DARK_EMOJI) {
+                EmojiCatalog.Entry emoji = catalog().get(glyph);
+                if (emoji != null) values.add(0, new Suggestion(emoji.glyph, () -> insertEmoji(emoji)));
+                if (values.size() >= 3) break;
+            }
+        }
+        if (values.size() > 3) values.subList(3, values.size()).clear();
+        List<String> labels = new ArrayList<>();
+        for (Suggestion value : values) labels.add(value.label);
+        suggestions.clear();
+        suggestions.addAll(values);
+        if (labels.equals(visibleSuggestions)) return;
+        visibleSuggestions = labels;
         strip.removeAllViews();
-        for (String value : values) {
-            TextView suggestion = Ui.label(this, value, 14, ink());
-            suggestion.setSingleLine(true);
-            suggestion.setEllipsize(TextUtils.TruncateAt.END);
-            suggestion.setPadding(dp(3), 0, dp(3), 0);
+        for (int i = 0; i < values.size(); i++) {
+            final int index = i;
+            String label = labels.get(i);
+            EmojiCatalog.Entry entry = onSymbols && prefs.on(SUGGEST_EMOJI) ? catalog().get(label) : null;
+            View suggestion;
+            if (entry == null) {
+                TextView word = Ui.label(this, label, 14, ink());
+                word.setSingleLine(true);
+                word.setEllipsize(TextUtils.TruncateAt.END);
+                word.setPadding(dp(4), 0, dp(4), 0);
+                suggestion = word;
+            } else suggestion = emojiArt(entry, 24);
             suggestion.setBackground(Ui.touchSurface(this,
                     Ui.dark(this) ? 0x486c6c72 : 0x68ffffff,
                     Ui.dark(this) ? 0x997a7a82 : 0xaafafafa, 8, Color.TRANSPARENT));
-            bind(suggestion, value, () -> suggest(value));
+            bind(suggestion, entry == null ? label : entry.description, () -> {
+                if (index < suggestions.size()) suggestions.get(index).action.run();
+            });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
             params.setMargins(dp(2), dp(3), dp(2), dp(3));
             strip.addView(suggestion, params);
         }
+    }
+
+    private String contact(String prefix) {
+        if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
+                != PackageManager.PERMISSION_GRANTED) return "";
+        Uri filter = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_FILTER_URI,
+                Uri.encode(prefix));
+        try (Cursor cursor = getContentResolver().query(filter,
+                new String[]{ContactsContract.Contacts.DISPLAY_NAME_PRIMARY}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && predictions.allowed(name)) return name;
+            }
+        } catch (RuntimeException unavailable) {}
+        return "";
     }
 
     private void suggest(String word) {
@@ -799,8 +1058,20 @@ public final class CristalIme extends InputMethodService {
         key.setSingleLine(true);
         key.setEllipsize(TextUtils.TruncateAt.END);
         key.setMaxLines(1);
-        key.setTypeface(Typeface.create(primary || control ? "sans-serif-medium" : "sans-serif",
-                Typeface.NORMAL));
+        int fontSize = prefs.get(FONT_SIZE);
+        if (fontSize != 0) {
+            float scale = fontSize == 1 ? .86f : fontSize == 3 ? 1.16f : 1;
+            key.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, size * scale);
+        }
+        String family = switch (prefs.get(FONT)) {
+            case 1 -> "sans-serif-condensed";
+            case 2 -> "monospace";
+            default -> primary || control ? "sans-serif-medium" : "sans-serif";
+        };
+        key.setTypeface(Typeface.create(family, Typeface.NORMAL));
+        if (!control && !primary && value.codePointCount(0, value.length()) == 1) {
+            bindGesture(key, action, null, Gesture.NORMAL);
+        }
         style(key, name, primary, control, action);
         return key;
     }
@@ -822,6 +1093,10 @@ public final class CristalIme extends InputMethodService {
         int base = primary ? 0xff176cce : control
                 ? (night ? 0xf0464649 : 0xffa9afbd)
                 : (night ? 0xf0666669 : 0xfffcfcfd);
+        if (prefs.on(ACCESSIBLE) && !primary) {
+            base = night ? (control ? 0xff33353f : 0xff555967)
+                    : (control ? 0xffbcc4dc : Color.WHITE);
+        }
         int pressed = primary ? 0xff1856a4 : night ? 0xff83838a : 0xffd3d7df;
         return Ui.touchSurface(this, base, pressed, 7, Color.TRANSPARENT);
     }
@@ -829,7 +1104,11 @@ public final class CristalIme extends InputMethodService {
     private void bind(View key, String name, Runnable action) {
         key.setContentDescription(name);
         key.setFocusable(true);
-        key.setOnClickListener(view -> action.run());
+        key.setSoundEffectsEnabled(false);
+        key.setOnClickListener(view -> {
+            feedback(view);
+            action.run();
+        });
     }
 
     private LinearLayout horizontal() {
@@ -864,6 +1143,451 @@ public final class CristalIme extends InputMethodService {
         row.addView(key, new LinearLayout.LayoutParams(0, -1, weight));
     }
 
+    private enum Gesture { NORMAL, LETTER, SPACE, DELETE }
+
+    private String symbolFor(char letter) {
+        String keys = "qwertyuiopasdfghjklñzxcvbnm";
+        String symbols = "@#$_&-+()/*\"':;!?¡¿~^%,.<>=";
+        int index = keys.indexOf(letter);
+        return index < 0 ? "" : String.valueOf(symbols.charAt(index));
+    }
+
+    private int emojiSize(int base) {
+        return Math.max(12, base + (prefs.get(EMOJI_SIZE) - 1) * 5);
+    }
+
+    private void feedback(View key) {
+        if (prefs.on(SOUND) && prefs.get(VOLUME) > 0) {
+            getSystemService(AudioManager.class).playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD,
+                    prefs.get(VOLUME) / 100f);
+        }
+        if (!prefs.on(VIBRATE)) return;
+        int strength = prefs.get(VIBRATION);
+        if (strength == 0) {
+            key.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        } else {
+            Vibrator vibrator = getSystemService(Vibrator.class);
+            if (Build.VERSION.SDK_INT >= 26 && vibrator.hasAmplitudeControl()) {
+                vibrator.vibrate(VibrationEffect.createOneShot(18, strength * 65));
+            } else {
+                vibrator.vibrate(9L + strength * 5L);
+            }
+        }
+    }
+
+    private void bindGesture(View key, Runnable tap, Consumer<View> hold, Gesture mode) {
+        key.setOnClickListener(view -> {
+            feedback(view);
+            tap.run();
+        });
+        if (hold != null) key.setOnLongClickListener(view -> { hold.accept(view); return true; });
+        key.setOnTouchListener(new View.OnTouchListener() {
+            private int pointer = -1;
+            private float startX;
+            private float startY;
+            private float cursorX;
+            private boolean held;
+            private boolean moved;
+            private boolean glide;
+            private final Runnable longPress = () -> {
+                if (hold == null || pointer == -1 || moved || !key.isAttachedToWindow()) return;
+                held = true;
+                hideKeyPreview();
+                feedback(key);
+                key.performLongClick();
+            };
+
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    pointer = event.getPointerId(0);
+                    startX = cursorX = event.getRawX();
+                    startY = event.getRawY();
+                    held = false;
+                    moved = false;
+                    glide = false;
+                    key.setPressed(true);
+                    if (mode == Gesture.LETTER || mode == Gesture.NORMAL) showKeyPreview(key);
+                    if (hold != null) key.postDelayed(longPress, prefs.get(HOLD_MS));
+                    return true;
+                }
+                if (pointer == -1) return true;
+                if (action == MotionEvent.ACTION_POINTER_UP
+                        && event.getPointerId(event.getActionIndex()) != pointer) return true;
+                if (action == MotionEvent.ACTION_MOVE && !held) {
+                    handleMove(event);
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                        || action == MotionEvent.ACTION_POINTER_UP) {
+                    key.removeCallbacks(longPress);
+                    key.setPressed(false);
+                    if (previewAnchor == key) hideKeyPreview();
+                    if (mode == Gesture.DELETE) {
+                        handler.removeCallbacks(repeatDelete);
+                        if (deleteRepeating) {
+                            deleteRepeating = false;
+                            refreshTyping();
+                        }
+                    }
+                    if (action != MotionEvent.ACTION_CANCEL && !held) finish(event);
+                    if (glide) touchSurface.resetGesture();
+                    pointer = -1;
+                }
+                return true;
+            }
+
+            private void handleMove(MotionEvent event) {
+                float dx = event.getRawX() - startX;
+                float dy = event.getRawY() - startY;
+                if (!moved && Math.max(Math.abs(dx), Math.abs(dy)) > dp(10)) {
+                    moved = true;
+                    key.removeCallbacks(longPress);
+                    if (previewAnchor == key) hideKeyPreview();
+                    key.setPressed(false);
+                }
+                if (mode == Gesture.SPACE && prefs.on(GLIDE_CURSOR) && Math.abs(dx) > dp(12)) {
+                    float diff = event.getRawX() - cursorX;
+                    int steps = (int) (diff / dp(13));
+                    for (int i = 0; i < Math.min(10, Math.abs(steps)); i++) {
+                        sendDownUpKeyEvents(steps > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
+                    }
+                    cursorX += steps * dp(13);
+                }
+                if (mode == Gesture.LETTER && suggestionsAllowed() && prefs.on(GLIDE)
+                        && (glide || Math.abs(dx) > dp(19))) {
+                    if (!glide) touchSurface.track(startX, startY);
+                    glide = true;
+                    touchSurface.track(event.getRawX(), event.getRawY());
+                }
+            }
+
+            private void finish(MotionEvent event) {
+                float dx = event.getRawX() - startX;
+                float dy = event.getRawY() - startY;
+                if (mode == Gesture.LETTER && prefs.on(FLICK)
+                        && dy > dp(40 - prefs.get(FLICK_SENSITIVITY) * 8)
+                        && Math.abs(dx) < dy * .48f) {
+                    feedback(key);
+                    insertPunctuation(symbolFor((Character) key.getTag()));
+                } else if (mode == Gesture.DELETE && prefs.on(GLIDE_DELETE) && dx < -dp(22)) {
+                    feedback(key);
+                    deleteWord();
+                } else if (glide && touchSurface.letters.length() >= 2) {
+                    String word = predictions.glide(touchSurface.letters.toString());
+                    if (!word.isEmpty()) {
+                        if (shift != Shift.LOWER) word = letterLabel(word.charAt(0)) + word.substring(1);
+                        feedback(key);
+                        suggest(word);
+                    }
+                } else if (!moved || Math.max(Math.abs(dx), Math.abs(dy)) < dp(17)) {
+                    key.performClick();
+                }
+            }
+        });
+    }
+
+    private final class GestureSurface extends LinearLayout {
+        private final Path path = new Path();
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Rect bounds = new Rect();
+        private final int[] location = new int[2];
+        private final StringBuilder letters = new StringBuilder();
+        private boolean tracking;
+
+        GestureSurface() {
+            super(CristalIme.this);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(4));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setColor(0xbb638ef4);
+        }
+
+        void track(float rawX, float rawY) {
+            getLocationOnScreen(location);
+            float x = rawX - location[0];
+            float y = rawY - location[1];
+            if (tracking) path.lineTo(x, y);
+            else path.moveTo(x, y);
+            tracking = true;
+            for (Map.Entry<Character, TextView> entry : letterKeys.entrySet()) {
+                TextView key = entry.getValue();
+                key.getDrawingRect(bounds);
+                offsetDescendantRectToMyCoords(key, bounds);
+                if (bounds.contains((int) x, (int) y)) {
+                    char letter = entry.getKey();
+                    if (letters.length() < 40 && (letters.length() == 0
+                            || letters.charAt(letters.length() - 1) != letter)) letters.append(letter);
+                    break;
+                }
+            }
+            if (prefs.on(TRAIL)) invalidate();
+        }
+
+        void resetGesture() {
+            tracking = false;
+            path.reset();
+            letters.setLength(0);
+            invalidate();
+        }
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            super.dispatchDraw(canvas);
+            if (tracking && prefs.on(TRAIL)) canvas.drawPath(path, paint);
+        }
+    }
+
+    private void showKeyPreview(View anchor) {
+        if (!prefs.on(POPUP) || !(anchor instanceof TextView key)) return;
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (info != null && sensitive(info)) return;
+        hideKeyPreview();
+        TextView preview = Ui.label(this, key.getText().toString(), 28, ink());
+        preview.setBackground(Ui.surface(this, Ui.dark(this) ? 0xff555762 : 0xfffcfcff,
+                9, Color.TRANSPARENT));
+        int width = Math.max(dp(36), key.getWidth());
+        int height = dp(42);
+        keyPreview = new PopupWindow(preview, width, height, false);
+        keyPreview.setTouchable(false);
+        keyPreview.setElevation(dp(5));
+        previewAnchor = anchor;
+        keyPreview.showAsDropDown(anchor, (key.getWidth() - width) / 2,
+                -key.getHeight() - height + dp(1));
+    }
+
+    private void hideKeyPreview() {
+        if (keyPreview != null) keyPreview.dismiss();
+        keyPreview = null;
+        previewAnchor = null;
+    }
+
+    private void deleteWord() {
+        InputConnection connection = getCurrentInputConnection();
+        if (connection == null) return;
+        if (!suggestionsAllowed() || !TextUtils.isEmpty(connection.getSelectedText(0))) {
+            delete();
+            return;
+        }
+        CharSequence before = connection.getTextBeforeCursor(128, 0);
+        if (TextUtils.isEmpty(before)) return;
+        int end = before.length();
+        while (end > 0 && Character.isWhitespace(before.charAt(end - 1))) end--;
+        int count = before.length() - end
+                + SpanishWords.prefix(before.subSequence(0, end)).length();
+        if (count > 0) {
+            connection.deleteSurroundingText(count, 0);
+            lastSpace = 0;
+            refreshTyping();
+        } else delete();
+    }
+
+    private void startVoice() {
+        InputConnection connection = getCurrentInputConnection();
+        if (connection == null || !allowsEmoji()) return;
+        int generation = editorGeneration;
+        EditorInfo target = getCurrentInputEditorInfo();
+        ResultReceiver result = new ResultReceiver(handler) {
+            @Override protected void onReceiveResult(int code, Bundle data) {
+                if (data == null) return;
+                String text = data.getString("text");
+                if (TextUtils.isEmpty(text)) return;
+                EditorInfo current = getCurrentInputEditorInfo();
+                if (generation == editorGeneration && (current == target
+                        || getCurrentInputConnection() == connection) && allowsEmoji()) {
+                    insert(text);
+                    return;
+                }
+                pendingVoiceConnection = connection;
+                pendingVoice = text;
+                voiceDeadline = SystemClock.uptimeMillis() + 3000;
+            }
+        };
+        startActivity(new Intent(this, VoiceActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("language", prefs.language().tag)
+                .putExtra("bluetooth", prefs.on(BLUETOOTH)).putExtra("receiver", result));
+    }
+
+    private List<Suggestion> clipboardSuggestions = Collections.emptyList();
+    private boolean clipboardListening;
+    private final android.content.ClipboardManager.OnPrimaryClipChangedListener clipChange =
+            () -> {
+                clipboardRefresh = 0;
+                handler.removeCallbacks(refreshSuggestions);
+                handler.post(refreshSuggestions);
+            };
+
+    private void stopClipboardListener() {
+        if (!clipboardListening) return;
+        getSystemService(android.content.ClipboardManager.class)
+                .removePrimaryClipChangedListener(clipChange);
+        clipboardListening = false;
+    }
+
+    private void addClipboardSuggestions(List<Suggestion> values) {
+        long now = SystemClock.uptimeMillis();
+        if (clipboardRefresh == 0 || now - clipboardRefresh > 12000) {
+            clipboardRefresh = now;
+            List<Suggestion> clips = new ArrayList<>();
+            Uri copiedImage = null;
+            if (prefs.on(CLIPBOARD) || prefs.on(CLIP_DETAILS)) {
+                ClipData.Item clip = ClipboardItems.copied(this);
+                if (clip != null) {
+                    CharSequence text = clip.getText();
+                    if (!TextUtils.isEmpty(text)) {
+                        String copied = text.toString();
+                        if (prefs.on(CLIP_DETAILS)) {
+                            String detail = ClipboardItems.extracted(text);
+                            if (!detail.isEmpty() && !detail.equals(copied)) {
+                                clips.add(new Suggestion("Pegar · " + detail, () -> insert(detail)));
+                            }
+                        }
+                        if (prefs.on(CLIPBOARD)) {
+                            String preview = copied.substring(0, Math.min(70, copied.length()));
+                            clips.add(new Suggestion("Pegar · " + preview, () -> insert(copied)));
+                        }
+                    } else if (prefs.on(CLIPBOARD) && clip.getUri() != null
+                            && acceptsMedia(clip.getUri())) {
+                        Uri image = clip.getUri();
+                        copiedImage = image;
+                        clips.add(new Suggestion("Pegar imagen", () -> copyImage(image)));
+                    }
+                }
+            }
+            if (prefs.on(SCREENSHOTS) && supportsType("image/png")) {
+                Uri screenshot = ClipboardItems.latestScreenshot(this);
+                if (screenshot != null && !screenshot.equals(copiedImage)) {
+                    clips.add(new Suggestion("Última captura", () -> copyImage(screenshot)));
+                }
+            }
+            clipboardSuggestions = clips;
+        }
+        values.addAll(0, clipboardSuggestions);
+    }
+
+    private boolean acceptsMedia(Uri uri) {
+        if (!"content".equals(uri.getScheme())) return false;
+        try {
+            String type = getContentResolver().getType(uri);
+            return type != null && type.startsWith("image/") && supportsType(type);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private boolean supportsType(String type) {
+        if (Build.VERSION.SDK_INT < 25) return false;
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (info == null || info.contentMimeTypes == null) return false;
+        for (String supported : info.contentMimeTypes) {
+            if (ClipDescription.compareMimeTypes(type, supported)) return true;
+        }
+        return false;
+    }
+
+    private void copyImage(Uri uri) {
+        if (!acceptsMedia(uri)) {
+            mediaMessage("Esta aplicación no admite esa imagen");
+            return;
+        }
+        try {
+            String type = getContentResolver().getType(uri);
+            sendMedia(type, stream -> {
+                try (java.io.InputStream source = getContentResolver().openInputStream(uri)) {
+                    KeyboardMediaProvider.copy(source, stream);
+                }
+            });
+        } catch (RuntimeException unavailable) {
+            mediaMessage("No se pudo leer la imagen");
+        }
+    }
+
+    private void sendMedia(String type, KeyboardMediaProvider.Writer writer) {
+        InputConnection connection = getCurrentInputConnection();
+        if (connection == null || !supportsType(type)) {
+            mediaMessage("Esta aplicación no admite este formato");
+            return;
+        }
+        int generation = editorGeneration;
+        mediaExecutor.execute(() -> {
+            try {
+                Uri uri = KeyboardMediaProvider.save(this, type, writer);
+                handler.post(() -> {
+                    if (generation != editorGeneration || connection != getCurrentInputConnection()) return;
+                    InputContentInfo content = new InputContentInfo(uri,
+                            new ClipDescription("Cristal Teclado", new String[]{type}), null);
+                    if (!connection.commitContent(content,
+                            InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)) {
+                        mediaMessage("La aplicación no aceptó el archivo");
+                    }
+                });
+            } catch (java.io.IOException | RuntimeException unavailable) {
+                handler.post(() -> mediaMessage("No se pudo preparar la imagen"));
+            }
+        });
+    }
+
+    private void mediaMessage(String text) {
+        android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    private final java.util.concurrent.ExecutorService mediaExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    private void renderMedia() {
+        LinearLayout tools = rowOn(surface);
+        addKey(tools, textKey("‹ Emojis", "Volver a emojis", 14, false, true,
+                () -> { mediaPanel = false; stickerBase = null; render(); }), 2);
+        TextView title = Ui.label(this, stickerBase == null ? "Explorar" : "Elige otro emoji",
+                15, ink());
+        addKey(tools, title, 4);
+        if (prefs.on(STICKERS)) {
+            LinearLayout combinations = rowOn(surface);
+            for (String glyph : new String[]{"😂", "😍", "🥳", "😎", "💜", "🔥"}) {
+                EmojiCatalog.Entry entry = catalog().get(glyph);
+                if (entry == null) continue;
+                EmojiArt view = emojiArt(entry, 32);
+                style(view, entry.description, false, entry == stickerBase, () -> {
+                    if (stickerBase == null) {
+                        stickerBase = entry;
+                        render();
+                    } else {
+                        Bitmap first = catalog().picture(stickerBase);
+                        Bitmap second = catalog().picture(entry);
+                        if (first == null || second == null) return;
+                        sendMedia("image/png", stream -> {
+                            Bitmap image = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+                            Canvas canvas = new Canvas(image);
+                            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                            canvas.drawBitmap(first, null, new RectF(10, 15, 192, 197), paint);
+                            canvas.drawBitmap(second, null, new RectF(106, 103, 243, 240), paint);
+                            if (!image.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
+                                throw new java.io.IOException("No se pudo crear un sticker");
+                            }
+                        });
+                        stickerBase = null;
+                        render();
+                    }
+                });
+                addKey(combinations, view, 1);
+            }
+        }
+        if (prefs.on(GIFS)) {
+            addBlock(surface, Ui.label(this, "GIFs por categoría", 14, muted()), 26);
+            LinearLayout categories = rowOn(surface);
+            for (String name : new String[]{"Saludos", "Reacciones", "Celebrar", "Amor"}) {
+                addKey(categories, textKey(name, "GIF de " + name, 13, false, true, () -> {
+                    String file = name.toLowerCase(java.util.Locale.ROOT);
+                    sendMedia("image/gif", stream -> {
+                        try (java.io.InputStream input = getAssets().open("gifs/" + file + ".gif")) {
+                            KeyboardMediaProvider.copy(input, stream);
+                        }
+                    });
+                }), 1);
+            }
+        }
+    }
+
     private boolean compact() {
         Configuration configuration = getResources().getConfiguration();
         return configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -871,7 +1595,7 @@ public final class CristalIme extends InputMethodService {
     }
 
     private int rowHeight() {
-        int height = Ui.keyHeight(this);
+        int height = prefs.on(ACCESSIBLE) ? Math.max(50, Ui.keyHeight(this)) : Ui.keyHeight(this);
         return compact() ? Math.max(34, height - 2) : height + 8;
     }
     private int dp(int value) { return Ui.dp(this, value); }

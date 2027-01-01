@@ -112,7 +112,9 @@ final class UpdateChannel {
             if (!(value instanceof Boolean enabled)) {
                 throw new JSONException("El ajuste de puntuación no es válido.");
             }
-            change.putBoolean(Ui.SIDE_PUNCTUATION, enabled);
+            change.putBoolean(Ui.SIDE_PUNCTUATION, enabled)
+                    .putBoolean(KeyboardPrefs.Flag.COMMA.name(), enabled)
+                    .putBoolean(KeyboardPrefs.Flag.PERIOD.name(), enabled);
         }
         if (!hasHeight && !hasPunctuation) return false;
         change.putLong(PROFILE_REVISION, revision).apply();
