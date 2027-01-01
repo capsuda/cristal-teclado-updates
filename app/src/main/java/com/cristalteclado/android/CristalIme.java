@@ -50,13 +50,13 @@ import android.view.WindowMetrics;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.TextView;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -107,6 +107,10 @@ public final class CristalIme extends InputMethodService {
     private boolean mediaPanel;
     private EmojiCatalog.Entry stickerBase;
     private long clipboardRefresh;
+    private boolean clipboardDismissed;
+    private Runnable clipboardAction;
+    private String clipboardDescription;
+    private String clipboardDetail;
     private InputConnection pendingVoiceConnection;
     private String pendingVoice;
     private long voiceDeadline;
@@ -128,6 +132,8 @@ public final class CristalIme extends InputMethodService {
     private EmojiCatalog emojiCatalog;
     private LinearLayout surface;
     private LinearLayout strip;
+    private View pasteButton;
+    private View replyButton;
     private List<String> visibleSuggestions;
     private LinearLayout body;
     private PopupWindow popup;
@@ -182,7 +188,10 @@ public final class CristalIme extends InputMethodService {
 
     @Override public void onStartInput(EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
-        if (!restarting) editorGeneration++;
+        if (!restarting) {
+            editorGeneration++;
+            clipboardDismissed = false;
+        }
     }
 
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
@@ -219,7 +228,7 @@ public final class CristalIme extends InputMethodService {
     @Override public void onFinishInputView(boolean finishingInput) {
         stopClipboardListener();
         hideKeyPreview();
-        clipboardSuggestions = Collections.emptyList();
+        clearClipboardSuggestion();
         handler.removeCallbacks(repeatDelete);
         handler.removeCallbacks(refreshSuggestions);
         deleteRepeating = false;
@@ -232,6 +241,15 @@ public final class CristalIme extends InputMethodService {
             int candidatesStart, int candidatesEnd) {
         super.onUpdateSelection(oldStart, oldEnd, newStart, newEnd, candidatesStart, candidatesEnd);
         if (oldStart != newStart || oldEnd != newEnd) refreshTyping();
+    }
+
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (isInputViewShown() && !event.isCtrlPressed() && !event.isMetaPressed()
+                && (event.isPrintingKey() || keyCode == KeyEvent.KEYCODE_DEL)) {
+            dismissClipboardSuggestion();
+            refreshTyping();
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     private void updateNavigationPadding(View view) {
@@ -297,6 +315,8 @@ public final class CristalIme extends InputMethodService {
         letterKeys.clear();
         shiftKey = null;
         strip = null;
+        pasteButton = null;
+        replyButton = null;
         visibleSuggestions = null;
         suggestions.clear();
         clipboardRefresh = 0;
@@ -469,15 +489,39 @@ public final class CristalIme extends InputMethodService {
 
     private void renderTopStrip() {
         LinearLayout toolbar = horizontal();
-        if (prefs.on(VOICE)) {
-            View voice = icon(KeyIcon.Type.MICROPHONE, "Dictar", false, true, this::startVoice);
-            toolbar.addView(voice, new LinearLayout.LayoutParams(dp(38), -1));
+        boolean voiceEnabled = prefs.on(VOICE);
+        boolean repliesEnabled = prefs.on(STRIP) && prefs.on(REPLIES) && layer == Layer.LETTERS;
+        int actionWidth = dp(38);
+        if (voiceEnabled || repliesEnabled) {
+            View voice = voiceEnabled
+                    ? icon(KeyIcon.Type.MICROPHONE, "Dictar", false, true, this::startVoice)
+                    : new View(this);
+            toolbar.addView(voice, new LinearLayout.LayoutParams(actionWidth, -1));
         }
         if (prefs.on(STRIP)) {
+            FrameLayout center = new FrameLayout(this);
+            toolbar.addView(center, new LinearLayout.LayoutParams(0, -1, 1));
             strip = horizontal();
-            toolbar.addView(strip, new LinearLayout.LayoutParams(0, -1, 1));
+            center.addView(strip, new FrameLayout.LayoutParams(-1, -1));
+            pasteButton = icon(KeyIcon.Type.PASTE, "Pegar", false, true, this::pasteClipboard);
+            pasteButton.setVisibility(View.GONE);
+            FrameLayout.LayoutParams paste = new FrameLayout.LayoutParams(dp(52), -1, Gravity.CENTER);
+            paste.setMargins(0, dp(3), 0, dp(3));
+            center.addView(pasteButton, paste);
         }
-        if (prefs.on(STRIP) || prefs.on(VOICE)) addBlock(surface, toolbar, compact() ? 32 : 38);
+        if (voiceEnabled || repliesEnabled) {
+            replyButton = repliesEnabled
+                    ? icon(KeyIcon.Type.REPLY, "Respuestas", false, true, this::toggleReplies)
+                    : new View(this);
+            replyButton.setVisibility(View.INVISIBLE);
+            toolbar.addView(replyButton, new LinearLayout.LayoutParams(actionWidth, -1));
+        }
+        addBlock(surface, toolbar, compact() ? 32 : 38);
+    }
+
+    private void toggleReplies() {
+        smartReplies = !smartReplies;
+        updateSuggestions();
     }
 
     private void renderEmojiShortcuts() {
@@ -880,7 +924,10 @@ public final class CristalIme extends InputMethodService {
         } else {
             accepted = connection.commitText(value, 1);
         }
-        if (accepted) returnToLettersOnSpace = false;
+        if (accepted) {
+            returnToLettersOnSpace = false;
+            dismissClipboardSuggestion();
+        }
         lastSpace = 0;
         smartReplies = false;
         lastShiftTap = 0;
@@ -903,6 +950,7 @@ public final class CristalIme extends InputMethodService {
         lastSpace = 0;
         InputConnection connection = getCurrentInputConnection();
         if (connection == null) return;
+        dismissClipboardSuggestion();
         EditorInfo info = getCurrentInputEditorInfo();
         if (info != null && sensitive(info)) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
@@ -942,16 +990,30 @@ public final class CristalIme extends InputMethodService {
         if (strip == null || !prefs.on(STRIP)) return;
         InputConnection connection = getCurrentInputConnection();
         if (connection == null || !suggestionsAllowed()) {
+            showToolbarActions(false, false);
             strip.removeAllViews();
             visibleSuggestions = null;
             return;
         }
+        boolean privateEditor = (getCurrentInputEditorInfo().imeOptions
+                & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
+        if (layer == Layer.LETTERS && !privateEditor && !clipboardDismissed) {
+            updateClipboardSuggestion();
+            if (clipboardAction != null) {
+                showToolbarActions(true, false);
+                pasteButton.setContentDescription(clipboardDescription);
+                pasteButton.setOnLongClickListener(clipboardDetail == null ? null
+                        : view -> showClipboardDetail(view));
+                pasteButton.setLongClickable(clipboardDetail != null);
+                return;
+            }
+        }
         CharSequence before = connection.getTextBeforeCursor(80, 0);
         String prefix = layer == Layer.LETTERS ? SpanishWords.prefix(before) : "";
         String previous = before == null ? "" : SpanishWords.prefix(before.toString().trim());
+        showToolbarActions(false, layer == Layer.LETTERS && prefs.on(REPLIES)
+                && prefix.isEmpty() && previous.isEmpty());
         List<Suggestion> values = new ArrayList<>();
-        boolean privateEditor = (getCurrentInputEditorInfo().imeOptions
-                & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
         if (!prefix.isEmpty()) {
             for (String word : predictions.complete(prefix, prefs.on(WORDS))) {
                 values.add(new Suggestion(word, () -> suggest(word)));
@@ -971,18 +1033,12 @@ public final class CristalIme extends InputMethodService {
                 for (String reply : predictions.replies()) {
                     values.add(new Suggestion(reply, () -> suggest(reply)));
                 }
-            } else if (prefs.on(REPLIES) && previous.isEmpty()) {
-                values.add(new Suggestion("Respuestas", () -> {
-                    smartReplies = true;
-                    updateSuggestions();
-                }));
             }
             if (prefs.on(NEXT_WORD) && !previous.isEmpty()) {
                 for (String word : predictions.next(previous)) {
                     values.add(new Suggestion(word, () -> suggest(word)));
                 }
             }
-            if (!privateEditor) addClipboardSuggestions(values);
         }
         boolean onSymbols = layer == Layer.NUMBERS || layer == Layer.SYMBOLS;
         if (onSymbols && prefs.on(SUGGEST_EMOJI)) {
@@ -1377,6 +1433,7 @@ public final class CristalIme extends InputMethodService {
                 + SpanishWords.prefix(before.subSequence(0, end)).length();
         if (count > 0) {
             connection.deleteSurroundingText(count, 0);
+            dismissClipboardSuggestion();
             lastSpace = 0;
             refreshTyping();
         } else delete();
@@ -1408,11 +1465,20 @@ public final class CristalIme extends InputMethodService {
                 .putExtra("bluetooth", prefs.on(BLUETOOTH)).putExtra("receiver", result));
     }
 
-    private List<Suggestion> clipboardSuggestions = Collections.emptyList();
+    private void showToolbarActions(boolean paste, boolean reply) {
+        strip.setVisibility(paste ? View.GONE : View.VISIBLE);
+        pasteButton.setVisibility(paste ? View.VISIBLE : View.GONE);
+        if (replyButton != null) {
+            replyButton.setVisibility(reply ? View.VISIBLE : View.INVISIBLE);
+            replyButton.setSelected(reply && smartReplies);
+        }
+    }
+
     private boolean clipboardListening;
     private final android.content.ClipboardManager.OnPrimaryClipChangedListener clipChange =
             () -> {
-                clipboardRefresh = 0;
+                clipboardDismissed = false;
+                clearClipboardSuggestion();
                 handler.removeCallbacks(refreshSuggestions);
                 handler.post(refreshSuggestions);
             };
@@ -1424,45 +1490,81 @@ public final class CristalIme extends InputMethodService {
         clipboardListening = false;
     }
 
-    private void addClipboardSuggestions(List<Suggestion> values) {
-        long now = SystemClock.uptimeMillis();
-        if (clipboardRefresh == 0 || now - clipboardRefresh > 12000) {
-            clipboardRefresh = now;
-            List<Suggestion> clips = new ArrayList<>();
-            Uri copiedImage = null;
-            if (prefs.on(CLIPBOARD) || prefs.on(CLIP_DETAILS)) {
-                ClipData.Item clip = ClipboardItems.copied(this);
-                if (clip != null) {
-                    CharSequence text = clip.getText();
-                    if (!TextUtils.isEmpty(text)) {
-                        String copied = text.toString();
-                        if (prefs.on(CLIP_DETAILS)) {
-                            String detail = ClipboardItems.extracted(text);
-                            if (!detail.isEmpty() && !detail.equals(copied)) {
-                                clips.add(new Suggestion("Pegar · " + detail, () -> insert(detail)));
-                            }
-                        }
-                        if (prefs.on(CLIPBOARD)) {
-                            String preview = copied.substring(0, Math.min(70, copied.length()));
-                            clips.add(new Suggestion("Pegar · " + preview, () -> insert(copied)));
-                        }
-                    } else if (prefs.on(CLIPBOARD) && clip.getUri() != null
-                            && acceptsMedia(clip.getUri())) {
-                        Uri image = clip.getUri();
-                        copiedImage = image;
-                        clips.add(new Suggestion("Pegar imagen", () -> copyImage(image)));
-                    }
-                }
-            }
-            if (prefs.on(SCREENSHOTS) && supportsType("image/png")) {
-                Uri screenshot = ClipboardItems.latestScreenshot(this);
-                if (screenshot != null && !screenshot.equals(copiedImage)) {
-                    clips.add(new Suggestion("Última captura", () -> copyImage(screenshot)));
-                }
-            }
-            clipboardSuggestions = clips;
+    private void clearClipboardSuggestion() {
+        clipboardRefresh = 0;
+        clipboardAction = null;
+        clipboardDescription = null;
+        clipboardDetail = null;
+    }
+
+    private void dismissClipboardSuggestion() {
+        clipboardDismissed = true;
+        clearClipboardSuggestion();
+        if (pasteButton != null && pasteButton.getVisibility() == View.VISIBLE) {
+            showToolbarActions(false, false);
         }
-        values.addAll(0, clipboardSuggestions);
+    }
+
+    private void pasteClipboard() {
+        Runnable action = clipboardAction;
+        if (action == null || clipboardDismissed || !suggestionsAllowed()) return;
+        dismissClipboardSuggestion();
+        action.run();
+        refreshTyping();
+    }
+
+    private boolean showClipboardDetail(View anchor) {
+        String detail = clipboardDetail;
+        if (detail == null || clipboardDismissed) return false;
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
+        menu.getMenu().add(detail);
+        menu.setOnMenuItemClickListener(item -> {
+            if (!detail.equals(clipboardDetail) || !suggestionsAllowed()) return false;
+            insert(detail);
+            return true;
+        });
+        menu.show();
+        return true;
+    }
+
+    private void updateClipboardSuggestion() {
+        long now = SystemClock.uptimeMillis();
+        if (clipboardRefresh != 0 && now - clipboardRefresh <= 12000) return;
+        clearClipboardSuggestion();
+        clipboardRefresh = now;
+        boolean copiedItems = prefs.on(CLIPBOARD);
+        boolean details = prefs.on(CLIP_DETAILS);
+        if (copiedItems || details) {
+            ClipData.Item clip = ClipboardItems.copied(this);
+            if (clip != null) {
+                CharSequence text = clip.getText();
+                if (!TextUtils.isEmpty(text)) {
+                    String copied = text.toString();
+                    String detail = details ? ClipboardItems.extracted(text) : "";
+                    String value = copiedItems ? copied : detail;
+                    if (!value.isEmpty()) {
+                        clipboardAction = () -> insert(value);
+                        clipboardDescription = "Pegar texto";
+                        if (copiedItems && !detail.isEmpty() && !detail.equals(copied)) {
+                            clipboardDetail = detail;
+                        }
+                        return;
+                    }
+                } else if (copiedItems && clip.getUri() != null && acceptsMedia(clip.getUri())) {
+                    Uri image = clip.getUri();
+                    clipboardAction = () -> copyImage(image);
+                    clipboardDescription = "Pegar imagen";
+                    return;
+                }
+            }
+        }
+        if (prefs.on(SCREENSHOTS) && supportsType("image/png")) {
+            Uri screenshot = ClipboardItems.latestScreenshot(this);
+            if (screenshot != null) {
+                clipboardAction = () -> copyImage(screenshot);
+                clipboardDescription = "Pegar última captura";
+            }
+        }
     }
 
     private boolean acceptsMedia(Uri uri) {

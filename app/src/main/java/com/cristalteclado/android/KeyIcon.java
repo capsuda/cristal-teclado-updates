@@ -7,7 +7,7 @@ import android.graphics.Path;
 import android.view.View;
 
 final class KeyIcon extends View {
-    enum Type { SHIFT, UPPER, LOCKED, DELETE, EMOJI, MICROPHONE, RECENT, SEARCH, NEXT }
+    enum Type { SHIFT, UPPER, LOCKED, DELETE, EMOJI, MICROPHONE, PASTE, REPLY, RECENT, SEARCH, NEXT }
 
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -61,6 +61,17 @@ final class KeyIcon extends View {
                 canvas.drawArc(6, 8, 18, 18, 0, 180, false, pen);
                 canvas.drawLine(12, 18, 12, 21, pen);
                 canvas.drawLine(9, 21, 15, 21, pen);
+            }
+            case PASTE -> {
+                shape(canvas, false, 9, 5, 5, 5, 5, 21, 19, 21, 19, 5, 15, 5);
+                canvas.drawRoundRect(9, 3, 15, 7, 1, 1, pen);
+                canvas.drawLine(9, 12, 15, 12, pen);
+                canvas.drawLine(9, 16, 15, 16, pen);
+            }
+            case REPLY -> {
+                canvas.drawRoundRect(3, 4, 21, 17, 4, 4, pen);
+                shape(canvas, false, 8, 17, 7, 21, 13, 17);
+                canvas.drawLine(8, 10, 16, 10, pen);
             }
             case RECENT -> {
                 canvas.drawCircle(12, 12, 9, pen);
