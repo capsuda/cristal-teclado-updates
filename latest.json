@@ -1,0 +1,9 @@
+{
+  "release": {
+    "versionCode": 18,
+    "versionName": "0.1.17",
+    "apkUrl": "https://raw.githubusercontent.com/capsuda/cristal-teclado-updates/ff39e0ea0815293826ad931c19cbc42d55f5021c/cristal-teclado-0.1.17-beta.apk",
+    "sha256": "654b908647f4fc77f5ae4493faa440ed486861417918341f9e21412bb871a66b"
+  },
+  "profileUrl": "https://raw.githubusercontent.com/capsuda/cristal-teclado-updates/main/ui-config.json"
+}
