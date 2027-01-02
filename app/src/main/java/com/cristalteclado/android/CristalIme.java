@@ -353,6 +353,7 @@ public final class CristalIme extends InputMethodService {
         handler.removeCallbacks(repeatDelete);
         deleteRepeating = false;
         hideKeyPreview();
+        touchSurface.paint.setColor(Ui.tint(accent(), 188));
         touchSurface.resetGesture();
         handler.removeCallbacks(refreshSuggestions);
         surface.removeAllViews();
@@ -385,6 +386,15 @@ public final class CristalIme extends InputMethodService {
         updateSuggestions();
     }
 
+    private View cursorKey(boolean right) {
+        return icon(right ? KeyIcon.Type.RIGHT : KeyIcon.Type.LEFT,
+                right ? "Cursor a la derecha" : "Cursor a la izquierda", false, true, () -> {
+                    resetCorrection();
+                    lastSpace = 0;
+                    sendDownUpKeyEvents(right ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
+                });
+    }
+
     private void renderNumberPad(EditorInfo info) {
         boolean phone = (info.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_PHONE;
         boolean decimal = (info.inputType & InputType.TYPE_NUMBER_FLAG_DECIMAL) != 0;
@@ -394,13 +404,14 @@ public final class CristalIme extends InputMethodService {
             if (i < 3) {
                 for (int n = 1; n <= 3; n++) addKey(row, characterKey(String.valueOf(i * 3 + n)), 1);
             } else {
-                addKey(row, phone ? characterKey("*") : signed ? characterKey("-") : new View(this), 1);
+                addKey(row, phone ? characterKey("*") : signed ? characterKey("-") : cursorKey(false), 1);
                 addKey(row, characterKey("0"), 1);
-                addKey(row, phone ? characterKey("#") : decimal ? characterKey(".") : new View(this), 1);
+                addKey(row, phone ? characterKey("#") : decimal ? characterKey(".") : cursorKey(true), 1);
             }
             View action = switch (i) {
                 case 0 -> deleteKey();
-                case 1 -> phone ? characterKey("+") : decimal ? characterKey(",") : new View(this);
+                case 1 -> phone ? characterKey("+") : decimal ? characterKey(",") :
+                        icon(KeyIcon.Type.HIDE, "Ocultar teclado", false, true, () -> requestHideSelf(0));
                 case 2 -> textKey("#+=", "Más símbolos", 15, false, true, () -> setLayer(Layer.SYMBOLS));
                 default -> enterKey();
             };
@@ -466,7 +477,7 @@ public final class CristalIme extends InputMethodService {
                     () -> setLayer(Layer.EMOJI)), 1.25f);
         }
         if (prefs.on(LANGUAGE_KEY) && prefs.languages().size() > 1) {
-            View language = textKey("◎", "Cambiar idioma", 19, false, true, this::nextLanguage);
+            View language = icon(KeyIcon.Type.GLOBE, "Cambiar idioma", false, true, this::nextLanguage);
             language.setOnLongClickListener(view -> { showLanguages(view); return true; });
             addKey(row, language, 1.15f);
         }
@@ -567,6 +578,25 @@ public final class CristalIme extends InputMethodService {
             default -> textKey(predictions.spanish() ? "intro" : "return", "Intro", 15,
                     !Ui.dark(this), Ui.dark(this), this::enter);
         };
+    }
+
+    private void toolbarButton(KeyIcon.Type type, String label, java.util.function.Consumer<View> action) {
+        KeyIcon button = new KeyIcon(this, type, muted(), compact() ? 18 : 21);
+        button.setBackground(Ui.touchSurface(this, Color.TRANSPARENT,
+                Ui.dark(this) ? 0x55777777 : 0x66ffffff, 9, Color.TRANSPARENT));
+        bind(button, label, () -> action.accept(button));
+        strip.addView(button, new LinearLayout.LayoutParams(0, -1, 1));
+    }
+
+    private void toolbarShortcuts() {
+        toolbarButton(KeyIcon.Type.SETTINGS, "Ajustes del teclado", anchor ->
+                startActivity(new Intent(this, SetupActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP)));
+        toolbarButton(KeyIcon.Type.EDIT, "Editar texto", this::showEditingMenu);
+        if (!prefs.on(LANGUAGE_KEY) && prefs.languages().size() > 1) {
+            toolbarButton(KeyIcon.Type.GLOBE, "Cambiar idioma", anchor -> nextLanguage());
+        }
+        toolbarButton(KeyIcon.Type.HIDE, "Ocultar teclado", anchor -> requestHideSelf(0));
     }
 
     private void renderTopStrip() {
@@ -1225,6 +1255,7 @@ public final class CristalIme extends InputMethodService {
         if (labels.equals(visibleSuggestions)) return;
         visibleSuggestions = labels;
         strip.removeAllViews();
+        if (values.isEmpty() && layer == Layer.LETTERS) toolbarShortcuts();
         for (int i = 0; i < values.size(); i++) {
             final int index = i;
             String label = labels.get(i);
@@ -1353,16 +1384,26 @@ public final class CristalIme extends InputMethodService {
         bind(key, name, action);
     }
 
+    private int accent() {
+        return switch (prefs.get(ACCENT)) {
+            case 1 -> 0xff6941bd;
+            case 2 -> 0xff007568;
+            case 3 -> 0xffad2967;
+            case 4 -> 0xff424858;
+            default -> 0xff176cce;
+        };
+    }
+
     private Drawable keyBackground(boolean primary, boolean control) {
         boolean night = Ui.dark(this);
-        int base = primary ? 0xff176cce : control
+        int base = primary ? accent() : control
                 ? (night ? 0xf0464649 : 0xffa9afbd)
                 : (night ? 0xf0666669 : 0xfffcfcfd);
         if (prefs.on(ACCESSIBLE) && !primary) {
             base = night ? (control ? 0xff33353f : 0xff555967)
                     : (control ? 0xffbcc4dc : Color.WHITE);
         }
-        int pressed = primary ? 0xff1856a4 : night ? 0xff83838a : 0xffd3d7df;
+        int pressed = primary ? Ui.tint(accent(), 184) : night ? 0xff83838a : 0xffd3d7df;
         return Ui.touchSurface(this, base, pressed, 7, Color.TRANSPARENT);
     }
 
@@ -1574,7 +1615,7 @@ public final class CristalIme extends InputMethodService {
             paint.setStrokeWidth(dp(4));
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setColor(0xbb638ef4);
+            paint.setColor(Ui.tint(accent(), 188));
         }
 
         void track(float rawX, float rawY) {

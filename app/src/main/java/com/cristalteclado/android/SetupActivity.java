@@ -219,11 +219,7 @@ public final class SetupActivity extends Activity {
             link(page, () -> open(page));
         }
         group("APLICACIÓN");
-        if (getPackageName().endsWith(".beta")) {
-            link("Versiones de prueba en GitHub", () -> web(REPO + "/releases"));
-        } else {
-            link("Actualizaciones", () -> startActivity(new Intent(this, UpdatesActivity.class)));
-        }
+        link("Actualizaciones", () -> startActivity(new Intent(this, UpdatesActivity.class)));
         link("Califícanos en GitHub", () -> web(REPO));
         link("Acerca de", () -> open("Acerca de"));
         link("Ayuda y comentarios", () -> open("Ayuda y comentarios"));
@@ -271,6 +267,7 @@ public final class SetupActivity extends Activity {
                     Ui.settings(this).edit().putInt(Ui.THEME, value).apply();
                     recreate();
                 });
+        choice("Color de acento", new String[]{"Azul", "Violeta", "Jade", "Frambuesa", "Grafito"}, ACCENT);
         choice("Fuente", new String[]{"Predeterminada de Android", "Condensada", "Monoespaciada"},
                 FONT);
         choice("Tamaño de fuente", new String[]{"Igual al dispositivo", "Pequeño", "Mediano", "Grande"},

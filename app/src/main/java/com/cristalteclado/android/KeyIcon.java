@@ -7,7 +7,7 @@ import android.graphics.Path;
 import android.view.View;
 
 final class KeyIcon extends View {
-    enum Type { SHIFT, UPPER, LOCKED, DELETE, EMOJI, MICROPHONE, PASTE, REPLY, RECENT, SEARCH, NEXT }
+    enum Type { SHIFT, UPPER, LOCKED, DELETE, EMOJI, MICROPHONE, PASTE, REPLY, RECENT, SEARCH, NEXT, LEFT, RIGHT, SETTINGS, EDIT, GLOBE, HIDE }
 
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -80,6 +80,28 @@ final class KeyIcon extends View {
             case SEARCH -> {
                 canvas.drawCircle(10, 10, 6, pen);
                 canvas.drawLine(14.5f, 14.5f, 20, 20, pen);
+            }
+            case LEFT -> shape(canvas, false, 14, 6, 8, 12, 14, 18);
+            case RIGHT -> shape(canvas, false, 10, 6, 16, 12, 10, 18);
+            case HIDE -> shape(canvas, false, 5, 9, 12, 16, 19, 9);
+            case GLOBE -> {
+                canvas.drawCircle(12, 12, 9, pen);
+                canvas.drawOval(8, 3, 16, 21, pen);
+                canvas.drawLine(3, 12, 21, 12, pen);
+            }
+            case SETTINGS -> {
+                for (int i = 0; i < 3; i++) {
+                    int y = 5 + i * 7;
+                    int x = i == 1 ? 16 : 8;
+                    canvas.drawLine(3, y, x - 2, y, pen);
+                    canvas.drawCircle(x, y, 2, pen);
+                    canvas.drawLine(x + 2, y, 21, y, pen);
+                }
+            }
+            case EDIT -> {
+                shape(canvas, true, 4, 20, 5, 15, 17, 3, 21, 7, 9, 19);
+                canvas.drawLine(14, 6, 18, 10, pen);
+                canvas.drawLine(14, 20, 21, 20, pen);
             }
             case NEXT -> {
                 shape(canvas, false, 4, 12, 16, 12, 11, 7, 16, 12, 11, 17);

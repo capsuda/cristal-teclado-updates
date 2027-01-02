@@ -16,7 +16,7 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-@Config(sdk = {24, 35})
+@Config(minSdk = 24, maxSdk = 35)
 public class ImeTest {
     private CristalIme ime;
     private BaseInputConnection connection;
@@ -256,5 +256,113 @@ public class ImeTest {
         ime.onStartInputView(editor, true);
         tap("Confirmar");
         assertEquals(123, action[0]);
+    }
+
+    @Test public void inputSequence() {
+        long seed = Long.getLong("ime.seed", 314159);
+        java.util.Random random = new java.util.Random(seed);
+        String alphabet = "qwertyuiopasdfghjklñzxcvbnm";
+        StringBuilder expected = new StringBuilder();
+        KeyboardPrefs prefs = new KeyboardPrefs(ime);
+        prefs.set(KeyboardPrefs.Flag.CORRECT, false);
+        prefs.set(KeyboardPrefs.Flag.SOUND, false);
+        prefs.set(KeyboardPrefs.Flag.POPUP, false);
+        prefs.set(KeyboardPrefs.Flag.COMMA, true);
+        prefs.set(KeyboardPrefs.Flag.PERIOD, true);
+        prefs.set(KeyboardPrefs.Flag.NUMBERS, true);
+        var main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper());
+        main.idle();
+        int max = Integer.getInteger("ime.steps", 300);
+        for (int step = 0; step < max; step++) {
+            if (step % 100 == 0) {
+                int width = Ui.dp(ime, 320 + random.nextInt(240));
+                keyboard.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                keyboard.layout(0, 0, width, keyboard.getMeasuredHeight());
+                assertTrue(keyboard.getHeight() > 0);
+                assertTrue(find(keyboard, "Espacio").getWidth() > 0);
+            }
+            int from = expected.length();
+            int to = from;
+            if (from > 0 && random.nextInt(5) == 0) {
+                from = random.nextInt(to + 1);
+                to = from + random.nextInt(to - from + 1);
+                connection.setSelection(from, to);
+            }
+            String key = "";
+            int action = random.nextInt(12);
+            if (action < 2 && to > 0) {
+                tap("Borrar");
+                expected.delete(from == to ? from - 1 : from, to);
+            } else {
+                if (action == 2) key = " ";
+                else if (action == 3) key = random.nextBoolean() ? "," : ".";
+                else if (action == 4) key = String.valueOf(random.nextInt(10));
+                else key = String.valueOf(alphabet.charAt(random.nextInt(alphabet.length())));
+                // A suggestion such as "y" may share the label of a letter key.
+                View body = ReflectionHelpers.getField(ime, "body");
+                View button = find(body, key.equals(" ") ? "Espacio" : key);
+                assertNotNull(key, button);
+                assertTrue(button.performClick());
+                expected.replace(from, to, key);
+            }
+            assertEquals("Seed " + seed + " step " + step, expected.toString(), text());
+            connection.setSelection(expected.length(), expected.length());
+            if (step % 10 == 0) main.idleFor(java.time.Duration.ofMillis(40));
+        }
+    }
+
+    @Test public void switchingEditors() {
+        int[] types = {InputType.TYPE_CLASS_TEXT, InputType.TYPE_CLASS_PHONE,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE};
+        java.util.Random random = new java.util.Random(Long.getLong("ime.seed", 314159));
+        int max = Integer.getInteger("ime.editors", 20);
+        for (int i = 0; i < max; i++) {
+            int selection = random.nextInt(types.length);
+            editor.inputType = types[selection];
+            boolean restarting = random.nextBoolean();
+            ime.onStartInput(editor, restarting);
+            ime.onStartInputView(editor, restarting);
+            if (selection == 2 || selection == 3) {
+                assertNull(find(keyboard, "Emojis"));
+                assertNull(find(keyboard, "Dictar"));
+            }
+            if (selection == 3 || selection == 1 || selection == 5) tap("8");
+            else tap("ñ");
+            assertEquals(i + 1, text().length());
+        }
+    }
+
+    @Test public void toolbarTracksLanguageAndInput() {
+        assertNotNull(find(keyboard, "Editar texto"));
+        tap("Cambiar idioma");
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertNull(find(keyboard, "ñ"));
+        tap("h", "e", "l");
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(60));
+        assertNull(find(keyboard, "Editar texto"));
+        assertNotNull(find(keyboard, "hello"));
+    }
+
+    @Test public void distinctUpdateFeeds() throws Exception {
+        String beta = UpdateChannel.feedUrl("com.cristalteclado.beta");
+        String stable = UpdateChannel.feedUrl("com.cristalteclado.android");
+        assertNotEquals(stable, beta);
+        assertTrue(beta.endsWith("/beta-updates/latest.json"));
+        assertTrue(stable.endsWith("/releases/latest/download/latest.json"));
+        for (String url : java.util.List.of(beta, stable))
+            assertEquals("https", UpdateChannel.secureUrl(url).getProtocol());
+        for (String url : java.util.List.of("http://example.org/", "https://a@example.org/", "https://example.org/#test"))
+            assertThrows(java.io.IOException.class, () -> UpdateChannel.secureUrl(url));
+    }
+
+    @Test public void openUpdates() {
+        try (var controller = Robolectric.buildActivity(UpdatesActivity.class).setup()) {
+            assertNotNull(controller.get().findViewById(android.R.id.content));
+        }
     }
 }

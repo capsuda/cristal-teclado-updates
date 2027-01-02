@@ -9,7 +9,7 @@ cp -R app build-apk.sh "$stage/"
 find "$stage/app/src/main" -type f \( -name '*.java' -o -name '*.xml' \) \
   -exec sed -i 's/com\.cristalteclado\.android/com.cristalteclado.beta/g' {} +
 sed -i 's/>Cristal Teclado</>Cristal Teclado Beta</' "$stage/app/src/main/res/values/styles.xml"
-sed -i 's/android:scheme="cristal-teclado"/android:scheme="cristal-teclado-beta"/; /android.permission.REQUEST_INSTALL_PACKAGES/d' \
+sed -i 's/android:scheme="cristal-teclado"/android:scheme="cristal-teclado-beta"/' \
   "$stage/app/src/main/AndroidManifest.xml"
 unset CRISTAL_KEYSTORE CRISTAL_KEYSTORE_PASSWORD CRISTAL_KEY_ALIAS
 key="$PWD/build/cristal-beta.jks"

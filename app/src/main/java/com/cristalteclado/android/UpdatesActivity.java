@@ -62,7 +62,8 @@ public final class UpdatesActivity extends Activity {
     private void showCurrent() {
         try {
             String current = UpdateApk.installed(this).versionName;
-            status.setText("Versión instalada " + current);
+            String channel = getPackageName().endsWith(".beta") ? "Beta" : "Estable";
+            status.setText("Versión instalada " + current + " · " + channel);
         } catch (PackageManager.NameNotFoundException error) {
             status.setText("No se pudo leer la versión instalada.");
         }
@@ -70,7 +71,7 @@ public final class UpdatesActivity extends Activity {
 
     private void checkForUpdate() {
         work("Buscando actualización…", () -> {
-            JSONObject feed = UpdateChannel.readFeed();
+            JSONObject feed = UpdateChannel.readFeed(this);
             long current = UpdateApk.version(UpdateApk.installed(this));
             JSONObject release = feed.getJSONObject("release");
             long version = release.getLong("versionCode");

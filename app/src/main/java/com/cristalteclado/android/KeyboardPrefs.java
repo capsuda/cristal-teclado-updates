@@ -21,7 +21,7 @@ final class KeyboardPrefs {
     }
 
     enum Value {
-        FONT(0), FONT_SIZE(0), EMOJI_SIZE(1), HAND(0), FLICK_SENSITIVITY(1),
+        ACCENT(0), FONT(0), FONT_SIZE(0), EMOJI_SIZE(1), HAND(0), FLICK_SENSITIVITY(1),
         VOLUME(10), VIBRATION(0), HOLD_MS(200);
 
         final int initial;

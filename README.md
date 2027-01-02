@@ -11,6 +11,13 @@ Teclado de Android en español e inglés con un panel translúcido, temas claro 
 
 El desenfoque de las ventanas está disponible desde Android 12 en dispositivos compatibles, siempre que el sistema lo habilite. La translucidez deja ver el contenido que la app sitúa detrás del teclado. Los emojis sugeridos aparecen sobre las teclas de números y símbolos. Después de escribir un símbolo y pulsar espacio en un campo de texto, el teclado vuelve a las letras. La franja debajo de las teclas reserva espacio para los botones de Android. En los ajustes de Cristal Teclado, **Coma y punto junto al espacio** añade esos dos signos al teclado de letras. Mientras escribes, aparecen sugerencias en español cuando hay coincidencias. El teclado inserta texto Unicode y la aplicación receptora dibuja los emojis con su propia fuente. La pestaña del reloj muestra los últimos emojis elegidos en este dispositivo. El teclado guarda solo esa lista local de accesos recientes. Cristal Teclado consulta su canal oficial de GitHub para actualizaciones y ajustes.
 
+## Novedades de 0.1.17
+
+- La barra superior ofrece ajustes, edición, cambio de idioma y ocultar el teclado cuando no hay sugerencias.
+- El teclado numérico aprovecha los espacios disponibles para mover el cursor y ocultar el teclado.
+- En **Preferencias → Color de acento**, elige azul, violeta, jade, frambuesa o grafito.
+- Las actualizaciones de la beta tienen su propio índice y conservan la comprobación de firma de Android.
+
 ## Novedades de 0.1.16
 
 - Pulsa borrar justo después de una autocorrección para recuperar la palabra original. Pulsa espacio de nuevo para conservarla.
@@ -42,7 +49,7 @@ El repositorio público `capsuda/cristal-teclado-updates` sirve las APK y el ín
 https://github.com/capsuda/cristal-teclado-updates/releases/latest/download/latest.json
 ```
 
-Una vez compilada la APK con la misma clave, publícala con `tools/publish-github-release.sh dist/cristal-teclado-0.1.16.apk`. El comando usa GitHub CLI autenticado, genera el índice a partir de la APK y ejecuta el flujo **Publish Android release**. GitHub Actions sube la APK y el índice a Releases y publica la versión tras verificar la huella. Cuando finalice correctamente, se puede borrar la rama temporal `release-staging/v0.1.13`.
+Una vez compilada la APK con la misma clave, publícala con `tools/publish-github-release.sh dist/cristal-teclado-0.1.17.apk`. El comando usa GitHub CLI autenticado, genera el índice a partir de la APK y ejecuta el flujo **Publish Android release**. GitHub Actions sube la APK y el índice a Releases y publica la versión tras verificar la huella. Cuando finalice correctamente, se puede borrar la rama temporal `release-staging/v0.1.17`.
 
 El índice apunta a `ui-config.json` en la rama predeterminada del repositorio. Ese archivo empieza vacío para conservar los ajustes locales. Para enviar un cambio sin recompilar, edita el archivo y aumenta el número de revisión. Puedes omitir cualquiera de los ajustes. La app aplica revisiones nuevas al abrirse, al volver a mostrar el teclado o al pulsar **Buscar actualización**. Las consultas automáticas están separadas por un mínimo de cinco minutos.
 
@@ -64,7 +71,7 @@ Usa un JDK 17 o posterior, Python 3, Android SDK Platform 35 y Android Build Too
 ./build-apk.sh
 ```
 
-La APK de prueba firmada queda en `dist/cristal-teclado-0.1.16.apk`. El script conserva la clave de prueba en `build/cristal-debug.jks` para poder instalar futuras versiones sobre la misma aplicación.
+La APK de prueba firmada queda en `dist/cristal-teclado-0.1.17.apk`. El script conserva la clave de prueba en `build/cristal-debug.jks` para poder instalar futuras versiones sobre la misma aplicación.
 
 Para trabajar desde otro equipo, clona `https://github.com/capsuda/cristal-teclado-updates.git`. Para firmar una actualización con la clave existente, define `CRISTAL_KEYSTORE` con la ruta a tu copia privada del almacén y configura `CRISTAL_KEYSTORE_PASSWORD` en tu entorno. `CRISTAL_KEY_ALIAS` permite seleccionar el alias. Conserva el almacén de firma fuera del repositorio.
 
@@ -72,7 +79,11 @@ Para trabajar desde otro equipo, clona `https://github.com/capsuda/cristal-tecla
 
 Ejecuta `tools/test.sh` para comprobar el motor local. Después de compilar con `./build-apk.sh`, ejecuta `tools/test-android.sh` con Maven, curl, unzip y sha512sum disponibles. Usa Robolectric en API 24 y 35 y descarga dependencias de Maven Central y Google Maven. Las pruebas no requieren un teléfono. Antes de publicar una actualización estable conviene comprobar en un dispositivo real el dictado, los gestos, los permisos y la instalación sobre la versión anterior.
 
-`tools/build-beta.sh` genera `dist/cristal-teclado-0.1.16-beta.apk` con el paquete independiente `com.cristalteclado.beta` y la clave local de pruebas `build/cristal-beta.jks`. La beta se instala junto a la versión estable y tiene ajustes separados. Las betas se descargan manualmente desde GitHub. Conserva la clave de pruebas si quieres instalar otra beta encima.
+`tools/build-beta.sh` genera `dist/cristal-teclado-0.1.17-beta.apk` con el paquete independiente `com.cristalteclado.beta` y la clave local de pruebas `build/cristal-beta.jks`. La beta se instala junto a la versión estable y tiene ajustes separados. Para pasar de la beta 0.1.16 a la 0.1.17, descarga la APK de GitHub e instálala encima. Desde la beta 0.1.17, usa **Actualizaciones → Buscar actualización** para consultar el canal beta. Conserva la clave de pruebas si quieres instalar otra beta encima.
+
+Con `IME_ALL_SDKS=1 tools/test-android.sh` puedes ejecutar los casos de Android en las doce API de 24 a 35. Para reproducir la prueba larga, ejecuta `IME_SEED=172528 IME_STEPS=5000 IME_EDITORS=200 tools/test-android.sh`.
+
+`tools/publish-beta.sh dist/cristal-teclado-0.1.17-beta.apk` verifica la firma, el paquete, la alineación y el código de versión. Añadir `--publish` publica el binario y el índice en ramas separadas de GitHub mediante una operación atómica. El índice apunta al archivo por su identificador de commit y contiene su SHA-256.
 
 El script de publicación estable comprueba el certificado de la versión 0.1.15 antes de subir archivos al repositorio oficial. Una clave nueva, aunque use el mismo alias, no sirve para actualizar esa instalación.
 

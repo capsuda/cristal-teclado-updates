@@ -20,14 +20,20 @@ import javax.net.ssl.HttpsURLConnection;
 final class UpdateChannel {
     private static final String FEED_URL =
             "https://github.com/capsuda/cristal-teclado-updates/releases/latest/download/latest.json";
+    private static final String BETA_FEED_URL =
+            "https://raw.githubusercontent.com/capsuda/cristal-teclado-updates/beta-updates/latest.json";
     private static final String PROFILE_REVISION = "profile_revision";
     private static final long PROFILE_INTERVAL_MS = 300_000;
     private static long nextProfileCheck;
     static final int MAX_APK_SIZE = 80 * 1024 * 1024;
     static final ExecutorService IO = Executors.newSingleThreadExecutor();
 
-    static JSONObject readFeed() throws IOException, JSONException {
-        return read(FEED_URL);
+    static String feedUrl(String packageName) {
+        return packageName.endsWith(".beta") ? BETA_FEED_URL : FEED_URL;
+    }
+
+    static JSONObject readFeed(Context context) throws IOException, JSONException {
+        return read(feedUrl(context.getPackageName()));
     }
 
     static URL secureUrl(String address) throws IOException {
@@ -128,7 +134,7 @@ final class UpdateChannel {
         Context app = context.getApplicationContext();
         IO.execute(() -> {
             try {
-                syncProfile(app, readFeed());
+                syncProfile(app, readFeed(app));
             } catch (IOException | JSONException ignored) {
                 // Keep the last valid height when the update server is unavailable.
             }
