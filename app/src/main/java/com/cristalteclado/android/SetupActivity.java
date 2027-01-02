@@ -125,7 +125,7 @@ public final class SetupActivity extends Activity {
         content.setPadding(dp(18), dp(10), dp(18), dp(30));
         scroll.addView(content);
         String page = pages.isEmpty() ? "" : pages.getLast();
-        TextView title = label(page.isEmpty() ? "Cristal Teclado" : page, 33, ink);
+        TextView title = label(page.isEmpty() ? getString(R.string.app_name) : page, 33, ink);
         title.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         if (android.os.Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         content.addView(title);
@@ -138,7 +138,12 @@ public final class SetupActivity extends Activity {
             case "Escritura por deslizamiento" -> glide();
             case "Escritura por voz" -> voice();
             case "Portapapeles" -> clipboard();
-            case "Diccionario" -> { group(""); link("Diccionario personal", () -> open("Diccionario personal")); }
+            case "Diccionario" -> {
+                group("");
+                link("Diccionario personal", () -> open("Diccionario personal"));
+                link("Respuestas rápidas", () -> open("Respuestas rápidas"));
+            }
+            case "Respuestas rápidas" -> quickReplies();
             case "Diccionario personal" -> dictionary();
             case "Emojis, stickers y GIFs" -> emoji();
             case "Acerca de" -> about();
@@ -183,7 +188,30 @@ public final class SetupActivity extends Activity {
         test.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         test.setBackgroundColor(Color.TRANSPARENT);
         test.setTextSize(16);
+        test.setMinHeight(dp(48));
         row(test);
+        link("Cambiar campo de prueba", () -> {
+            String[] labels = {"Texto", "Correo electrónico", "Teléfono", "Número decimal", "Varias líneas"};
+            int[] types = {
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                InputType.TYPE_CLASS_PHONE,
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            };
+            new AlertDialog.Builder(this).setTitle("Probar el teclado").setItems(labels, (dialog, index) -> {
+                test.setSingleLine(index != 4);
+                test.setMaxLines(index == 4 ? 5 : 1);
+                test.setInputType(types[index]);
+                test.setHint(labels[index]);
+                test.requestFocus();
+                test.post(() -> {
+                    InputMethodManager manager = getSystemService(InputMethodManager.class);
+                    manager.restartInput(test);
+                    manager.showSoftInput(test, InputMethodManager.SHOW_IMPLICIT);
+                });
+            }).show();
+        });
         group("CONFIGURACIÓN");
         for (String page : new String[] {"Idiomas", "Preferencias", "Correcciones y sugerencias",
                 "Escritura por deslizamiento", "Escritura por voz", "Portapapeles", "Diccionario",
@@ -191,7 +219,11 @@ public final class SetupActivity extends Activity {
             link(page, () -> open(page));
         }
         group("APLICACIÓN");
-        link("Actualizaciones", () -> startActivity(new Intent(this, UpdatesActivity.class)));
+        if (getPackageName().endsWith(".beta")) {
+            link("Versiones de prueba en GitHub", () -> web(REPO + "/releases"));
+        } else {
+            link("Actualizaciones", () -> startActivity(new Intent(this, UpdatesActivity.class)));
+        }
         link("Califícanos en GitHub", () -> web(REPO));
         link("Acerca de", () -> open("Acerca de"));
         link("Ayuda y comentarios", () -> open("Ayuda y comentarios"));
@@ -280,8 +312,9 @@ public final class SetupActivity extends Activity {
                 launch(new Intent(Settings.ACTION_SETTINGS));
             }
         });
-        unavailable("Corrección ortográfica");
-        unavailable("Corrección gramatical");
+        flag("Sugerir correcciones ortográficas", SPELLING);
+        flag("Sugerir concordancia", GRAMMAR);
+        note("La barra propone correcciones locales para errores frecuentes, como “buenas noche” o “they is”. Toca una propuesta para aplicarla.");
         group("SUGERENCIAS");
         flag("Redacción inteligente", COMPOSE);
         flag("No sugerir palabras ofensivas", FILTER);
@@ -342,18 +375,59 @@ public final class SetupActivity extends Activity {
         }
     }
 
+    private void quickReplies() {
+        for (KeyboardPrefs.Language language : prefs.languages()) {
+            group(language.label.toUpperCase(java.util.Locale.ROOT));
+            java.util.List<String> replies = prefs.replies(language, false);
+            for (int i = 0; i < replies.size(); i++) {
+                int slot = i;
+                String value = replies.get(i);
+                link(value, "Editar", () -> {
+                    EditText field = new EditText(this);
+                    field.setSingleLine();
+                    field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+                    field.setText(value);
+                    field.selectAll();
+                    new AlertDialog.Builder(this).setTitle("Respuesta rápida").setView(field)
+                            .setPositiveButton("Guardar", (dialog, which) -> {
+                                prefs.saveReply(language, slot, field.getText().toString().trim());
+                                redraw();
+                            }).setNeutralButton("Restablecer", (dialog, which) -> {
+                                prefs.saveReply(language, slot, "");
+                                redraw();
+                            }).setNegativeButton("Cancelar", null).show();
+                });
+            }
+        }
+        note("Activa las respuestas en Correcciones y sugerencias. Pulsa el icono de respuesta al empezar un mensaje. Se guardan en este dispositivo. Evita guardar datos sensibles.");
+    }
+
     private void dictionary() {
         for (KeyboardPrefs.Language language : prefs.languages()) {
             group(language.label.toUpperCase(java.util.Locale.ROOT));
             link("Añadir palabra", () -> {
                 EditText field = new EditText(this);
                 field.setSingleLine();
-                new AlertDialog.Builder(this).setTitle("Añadir palabra").setView(field)
-                        .setPositiveButton("Guardar", (dialog, which) -> {
-                            String word = field.getText().toString().trim();
-                            if (word.matches("[\\p{L}\\p{M}'’-]{1,48}")) prefs.saveWord(language, word, true);
-                            draw();
-                        }).setNegativeButton("Cancelar", null).show();
+                AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Añadir palabra").setView(field)
+                        .setPositiveButton("Guardar", null).setNegativeButton("Cancelar", null).create();
+                dialog.show();
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                    String word = java.text.Normalizer.normalize(field.getText().toString().trim(),
+                            java.text.Normalizer.Form.NFC);
+                    if (!word.matches("\\p{L}[\\p{L}\\p{M}'’-]{0,47}")) {
+                        field.setError("Usa de 1 a 48 caracteres y empieza con una letra.");
+                        return;
+                    }
+                    for (String saved : prefs.dictionary(language)) {
+                        if (saved.equalsIgnoreCase(word)) {
+                            field.setError("Esta palabra ya está guardada.");
+                            return;
+                        }
+                    }
+                    prefs.saveWord(language, word, true);
+                    dialog.dismiss();
+                    redraw();
+                });
             });
             for (String word : new java.util.TreeSet<>(prefs.dictionary(language))) {
                 link(word, "Eliminar", () -> new AlertDialog.Builder(this).setMessage("¿Eliminar «" + word + "»?")
@@ -373,6 +447,12 @@ public final class SetupActivity extends Activity {
         group("SUGERENCIAS");
         flag("Sugerencias de categorías de GIFs", GIFS);
         flag("Mostrar emojis en la barra de sugerencias", SUGGEST_EMOJI);
+        link("Borrar emojis recientes", () -> new AlertDialog.Builder(this)
+                .setMessage("¿Borrar la lista de emojis recientes de este dispositivo?")
+                .setPositiveButton("Borrar", (dialog, which) -> {
+                    EmojiRecents.clear(Ui.settings(this));
+                    Toast.makeText(this, "Lista borrada", Toast.LENGTH_SHORT).show();
+                }).setNegativeButton("Cancelar", null).show());
         group("STICKERS Y EXPLORACIÓN");
         flag("Mostrar stickers y explorar al abrir emojis", STICKERS);
         note("Cristal crea combinaciones de emojis localmente.");
@@ -395,6 +475,8 @@ public final class SetupActivity extends Activity {
         group("USAR EL TECLADO");
         row(label("Activa Cristal Teclado y selecciónalo en los ajustes de Android. Puedes probarlo en la pantalla principal.", 15, ink));
         row(label("Mantén pulsada una letra para ver sus variantes. Mantén pulsado el espacio para elegir un idioma.", 15, ink));
+        row(label("Mantén pulsado 123 o ABC para copiar, cortar, pegar sin formato, deshacer o rehacer. Las acciones dependen de la aplicación.", 15, ink));
+        row(label("Si el teclado corrige una palabra al pulsar espacio, toca borrar una vez para recuperar el texto original.", 15, ink));
         link("Enviar comentarios o reportar un problema", () -> web(REPO + "/issues"));
     }
 
@@ -462,7 +544,6 @@ public final class SetupActivity extends Activity {
         row(row);
     }
 
-    private void unavailable(String text) { link(text, "No disponible", null); }
 
     private void flag(String name, KeyboardPrefs.Flag flag) {
         toggle(name, prefs.on(flag), checked -> prefs.set(flag, checked));

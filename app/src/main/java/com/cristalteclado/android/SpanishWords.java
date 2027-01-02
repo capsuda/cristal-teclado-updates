@@ -1,8 +1,6 @@
 package com.cristalteclado.android;
 
 import java.text.Normalizer;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 
 final class SpanishWords {
@@ -36,7 +34,20 @@ final class SpanishWords {
             + "genial grande grandes gusto gusta gustan gustó gustar gracias grupo "
             + "juntos junto julio junio ciudad cinco cuatro seis siete ocho nueve diez mejor "
             + "escuela español fácil difícil increíble increíblemente opinión opción teléfono teclado "
-            + "Android prueba probar escribir escribe escribo escrito corazón noches").split(" ");
+            + "Android prueba probar escribir escribe escribo escrito corazón noches "
+            + "cumpleaños reunión reuniones información confirmación dirección ubicación "
+            + "llegando llegué llego llegas llegamos camino enseguida pronto minutos minuto segundos "
+            + "disculpa disculpas disculpe claro perfecto excelente acuerdo entendido gracias igualmente "
+            + "puerta calle oficina universidad compras supermercado banco tarjeta pago precio pedido "
+            + "miércoles sábado lunes martes jueves viernes domingo mediodía noche fin próximo próxima "
+            + "café desayuno almuerzo cena restaurante agua transporte autobús avión coche carro "
+            + "conexión internet batería cargador computadora pantalla aplicación actualización "
+            + "código contraseña archivo enlace correo llamada llamar llamo llámame video vídeo "
+            + "cuándo quién quiénes cuánto cuántos cómo también además quizás jamás ojalá ánimo "
+            + "bebé niño niña niños pequeña pequeño mamá papá hermano hermana abuela abuelo "
+            + "abrazo abrazos cuídate cariño salud suerte éxito bendiciones noticias encanta "
+            + "encantado encantada mucho alegro quería preguntar ayuda ayudar ayudas envía pásame "
+            + "avísame dime mándame puedes podrías podría gustaría").split(" ");
 
     static String prefix(CharSequence before) {
         if (before == null) return "";
@@ -51,26 +62,10 @@ final class SpanishWords {
         return before.subSequence(start, before.length()).toString();
     }
 
-    static List<String> suggest(String prefix) {
-        if (prefix.isEmpty()) return java.util.Arrays.asList("Hola", "Gracias", "Vale");
-        String plain = normalize(prefix);
-        boolean caps = Character.isUpperCase(prefix.codePointAt(0));
-        List<String> candidates = new ArrayList<>(3);
-        for (String word : WORDS) {
-            if (normalize(word).startsWith(plain)) {
-                String candidate = caps ? word.substring(0, 1).toUpperCase(SPANISH)
-                        + word.substring(1) : word;
-                if (!candidates.contains(candidate)) candidates.add(candidate);
-                if (candidates.size() == 3) break;
-            }
-        }
-        return candidates;
-    }
-
     private static final java.util.regex.Pattern MARKS = java.util.regex.Pattern.compile("\\p{M}+");
 
     static String normalize(String word) {
-        String lowercase = word.toLowerCase(SPANISH).replace("ñ", "\u0001");
+        String lowercase = Normalizer.normalize(word.toLowerCase(SPANISH), Normalizer.Form.NFC).replace("ñ", "\u0001");
         return MARKS.matcher(Normalizer.normalize(lowercase, Normalizer.Form.NFD))
                 .replaceAll("").replace("\u0001", "ñ");
     }

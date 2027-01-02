@@ -8,7 +8,16 @@ sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 : "${sdk:?Configura ANDROID_HOME con la ruta al SDK de Android}"
 android_tools="${ANDROID_BUILD_TOOLS:-$sdk/build-tools/35.0.0}"
 
-"$android_tools/apksigner" verify "$apk"
+certificates="$("$android_tools/apksigner" verify --print-certs "$apk")"
+if [[ "$repo" == capsuda/cristal-teclado-updates ]]; then
+    # Public SHA-256 certificate fingerprint from the signed v0.1.15 APK.
+    expected=9ad67e2efb4fa8e82680686acccfe52488c93e6f666a7decaa0c978f23d9a603
+    actual="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<<"$certificates")"
+    if [[ "$actual" != "$expected" ]]; then
+        echo "La firma no coincide con la versión estable. No se publicará la APK." >&2
+        exit 1
+    fi
+fi
 metadata="$("$android_tools/aapt2" dump badging "$apk")"
 read -r version_code version_name < <(python3 - "$metadata" <<'PYTHON'
 import re

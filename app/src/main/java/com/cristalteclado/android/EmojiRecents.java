@@ -38,5 +38,9 @@ final class EmojiRecents {
         return true;
     }
 
+    static void clear(SharedPreferences settings) {
+        settings.edit().remove(KEY).apply();
+    }
+
     private EmojiRecents() {}
 }

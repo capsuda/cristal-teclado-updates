@@ -10,7 +10,7 @@ final class KeyboardPrefs {
         NUMBERS(false), PASSWORD_NUMBERS(true), EMOJI_KEY(true), LANGUAGE_KEY(false),
         COMMA(false), PERIOD(false), STRIP(true), ACCESSIBLE(false), DOUBLE_SPACE(false),
         AUTO_SPACE(false), HOLD_NUMBERS(true), HOLD_SYMBOLS(true), FLICK(true), SOUND(true),
-        VIBRATE(false), POPUP(true), CORRECT(true), CAPS(false), COMPOSE(true), FILTER(true),
+        VIBRATE(false), POPUP(true), CORRECT(true), SPELLING(true), GRAMMAR(true), CAPS(false), COMPOSE(true), FILTER(true),
         WORDS(true), NEXT_WORD(true), CONTACTS(false), REPLIES(true), GLIDE(true), TRAIL(true),
         GLIDE_DELETE(true), GLIDE_CURSOR(true), VOICE(true), BLUETOOTH(true), CLIPBOARD(true),
         CLIP_DETAILS(true), SCREENSHOTS(true), QUICK_EMOJI(false), SYMBOL_EMOJI(false),
@@ -73,6 +73,27 @@ final class KeyboardPrefs {
         if (languages().contains(language)) {
             preferences.edit().putInt("active_language", language.ordinal()).apply();
         }
+    }
+
+    private String replyKey(Language language, int index) {
+        return "reply_" + language.name() + "_" + index;
+    }
+
+    List<String> replies(Language language, boolean defaultsOnly) {
+        String[] result = language == Language.ES ? new String[]{"Sí", "Gracias", "De acuerdo"}
+                : new String[]{"Yes", "Thanks", "Sounds good"};
+        if (!defaultsOnly) {
+            for (int i = 0; i < result.length; i++) {
+                result[i] = preferences.getString(replyKey(language, i), result[i]);
+            }
+        }
+        return java.util.Arrays.asList(result);
+    }
+
+    void saveReply(Language language, int index, String value) {
+        String key = replyKey(language, index);
+        if (value.isEmpty()) preferences.edit().remove(key).apply();
+        else preferences.edit().putString(key, value).apply();
     }
 
     Set<String> dictionary(Language language) {

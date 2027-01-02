@@ -79,8 +79,9 @@ public final class CristalIme extends InputMethodService {
     private KeyIcon shiftKey;
     private final Runnable repeatDelete = new Runnable() {
         @Override public void run() {
+            if (!deleteRepeating) return;
             delete();
-            handler.postDelayed(this, 55);
+            if (deleteRepeating) handler.postDelayed(this, 55);
         }
     };
     private final Consumer<Boolean> blurListener = enabled -> {
@@ -89,6 +90,8 @@ public final class CristalIme extends InputMethodService {
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener settingsListener =
             (settings, key) -> {
+                if (key == null || key.startsWith("dictionary_") || "active_language".equals(key)
+                        || "languages".equals(key) || FILTER.name().equals(key)) reloadDictionary();
                 if (Ui.THEME.equals(key)) configureGlass();
                 if (key == null || CAPS.name().equals(key)) applyAutoShift();
                 if (key == null || (!"recent_emojis".equals(key) && !key.startsWith("profile"))) {
@@ -98,11 +101,38 @@ public final class CristalIme extends InputMethodService {
             };
     private KeyboardPrefs prefs;
     private Predictions predictions;
+    private Predictions privatePredictions;
+    private String undoOriginal;
+    private String undoReplacement;
+    private boolean skipCorrection;
+
+    private void reloadDictionary() {
+        KeyboardPrefs.Language language = prefs.language();
+        privatePredictions = new Predictions(language == KeyboardPrefs.Language.ES,
+                prefs.on(FILTER), java.util.Collections.emptySet());
+        java.util.Set<String> personal = prefs.dictionary(language);
+        predictions = personal.isEmpty() ? privatePredictions : new Predictions(
+                language == KeyboardPrefs.Language.ES, prefs.on(FILTER), personal);
+    }
+
+    private Predictions activePredictions() {
+        EditorInfo info = getCurrentInputEditorInfo();
+        return info == null || (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+                ? privatePredictions : predictions;
+    }
+
+    private void resetCorrection() {
+        automaticSpace = false;
+        undoOriginal = undoReplacement = null;
+        skipCorrection = false;
+    }
     private GestureSurface touchSurface;
     private PopupWindow keyPreview;
     private View previewAnchor;
     private int editorGeneration;
+    private int previousInputType = -1;
     private long lastSpace;
+    private boolean automaticSpace;
     private boolean smartReplies;
     private boolean mediaPanel;
     private EmojiCatalog.Entry stickerBase;
@@ -143,7 +173,7 @@ public final class CristalIme extends InputMethodService {
         super.onCreate();
         getWindow().getWindow().setFormat(PixelFormat.TRANSLUCENT);
         prefs = new KeyboardPrefs(this);
-        predictions = new Predictions(prefs);
+        reloadDictionary();
         Ui.settings(this).registerOnSharedPreferenceChangeListener(settingsListener);
         if (Build.VERSION.SDK_INT >= 31) {
             WindowManager manager = getSystemService(WindowManager.class);
@@ -188,6 +218,13 @@ public final class CristalIme extends InputMethodService {
 
     @Override public void onStartInput(EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
+        clearContact();
+        resetCorrection();
+        lastSpace = 0;
+        if (!restarting) {
+            pendingVoice = null;
+            pendingVoiceConnection = null;
+        }
         if (!restarting) {
             editorGeneration++;
             clipboardDismissed = false;
@@ -202,7 +239,8 @@ public final class CristalIme extends InputMethodService {
             clipboardListening = true;
         }
         UpdateChannel.refreshProfile(this);
-        if (!restarting) {
+        int inputType = info == null ? InputType.TYPE_NULL : info.inputType;
+        if (!restarting || previousInputType != inputType || info == null || sensitive(info)) {
             layer = usesNumericLayout(info) ? Layer.NUMBERS : Layer.LETTERS;
             returnToLettersOnSpace = false;
             shift = Shift.LOWER;
@@ -214,6 +252,7 @@ public final class CristalIme extends InputMethodService {
             stickerBase = null;
             lastSpace = 0;
         }
+        previousInputType = inputType;
         applyAutoShift();
         configureGlass();
         render();
@@ -226,6 +265,8 @@ public final class CristalIme extends InputMethodService {
     }
 
     @Override public void onFinishInputView(boolean finishingInput) {
+        resetCorrection();
+        clearContact();
         stopClipboardListener();
         hideKeyPreview();
         clearClipboardSuggestion();
@@ -308,6 +349,9 @@ public final class CristalIme extends InputMethodService {
 
     private void render() {
         if (surface == null) return;
+        clearContact();
+        handler.removeCallbacks(repeatDelete);
+        deleteRepeating = false;
         hideKeyPreview();
         touchSurface.resetGesture();
         handler.removeCallbacks(refreshSuggestions);
@@ -341,7 +385,38 @@ public final class CristalIme extends InputMethodService {
         updateSuggestions();
     }
 
+    private void renderNumberPad(EditorInfo info) {
+        boolean phone = (info.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_PHONE;
+        boolean decimal = (info.inputType & InputType.TYPE_NUMBER_FLAG_DECIMAL) != 0;
+        boolean signed = (info.inputType & InputType.TYPE_NUMBER_FLAG_SIGNED) != 0;
+        for (int i = 0; i < 4; i++) {
+            LinearLayout row = row();
+            if (i < 3) {
+                for (int n = 1; n <= 3; n++) addKey(row, characterKey(String.valueOf(i * 3 + n)), 1);
+            } else {
+                addKey(row, phone ? characterKey("*") : signed ? characterKey("-") : new View(this), 1);
+                addKey(row, characterKey("0"), 1);
+                addKey(row, phone ? characterKey("#") : decimal ? characterKey(".") : new View(this), 1);
+            }
+            View action = switch (i) {
+                case 0 -> deleteKey();
+                case 1 -> phone ? characterKey("+") : decimal ? characterKey(",") : new View(this);
+                case 2 -> textKey("#+=", "Más símbolos", 15, false, true, () -> setLayer(Layer.SYMBOLS));
+                default -> enterKey();
+            };
+            addKey(row, action, 1);
+        }
+    }
+
     private void renderKeys() {
+        EditorInfo editor = getCurrentInputEditorInfo();
+        if (layer == Layer.NUMBERS && editor != null) {
+            int kind = editor.inputType & InputType.TYPE_MASK_CLASS;
+            if (kind == InputType.TYPE_CLASS_NUMBER || kind == InputType.TYPE_CLASS_PHONE) {
+                renderNumberPad(editor);
+                return;
+            }
+        }
         boolean letters = layer == Layer.LETTERS;
         if (letters) {
             EditorInfo info = getCurrentInputEditorInfo();
@@ -377,8 +452,15 @@ public final class CristalIme extends InputMethodService {
         }
 
         LinearLayout row = row();
-        addKey(row, textKey(letters ? "123" : "ABC", letters ? "Números" : "Letras", 15,
-                false, true, () -> setLayer(letters ? Layer.NUMBERS : Layer.LETTERS)), 2.05f);
+        View switcher = textKey(letters ? "123" : "ABC", letters ? "Números" : "Letras", 15,
+                false, true, () -> setLayer(letters ? Layer.NUMBERS : Layer.LETTERS));
+        if (allowsEmoji()) {
+            switcher.setOnLongClickListener(anchor -> {
+                showEditingMenu(anchor);
+                return true;
+            });
+        }
+        addKey(row, switcher, 2.05f);
         if (allowsEmoji() && prefs.on(EMOJI_KEY) && (letters || prefs.on(SYMBOL_EMOJI))) {
             addKey(row, icon(KeyIcon.Type.EMOJI, "Emojis", false, true,
                     () -> setLayer(Layer.EMOJI)), 1.25f);
@@ -541,6 +623,31 @@ public final class CristalIme extends InputMethodService {
         List<KeyboardPrefs.Language> enabled = prefs.languages();
         int next = (enabled.indexOf(prefs.language()) + 1) % enabled.size();
         prefs.select(enabled.get(next));
+    }
+
+    private void showEditingMenu(View anchor) {
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
+        menu.getMenu().add(0, android.R.id.selectAll, 0, "Seleccionar todo");
+        menu.getMenu().add(0, android.R.id.copy, 1, "Copiar");
+        menu.getMenu().add(0, android.R.id.cut, 2, "Cortar");
+        menu.getMenu().add(0, android.R.id.paste, 3, "Pegar");
+        menu.getMenu().add(0, android.R.id.pasteAsPlainText, 4, "Pegar sin formato");
+        menu.getMenu().add(0, android.R.id.undo, 5, "Deshacer");
+        menu.getMenu().add(0, android.R.id.redo, 6, "Rehacer");
+        InputConnection target = getCurrentInputConnection();
+        int generation = editorGeneration;
+        menu.setOnMenuItemClickListener(item -> {
+            if (target == null || generation != editorGeneration || !allowsEmoji()
+                    || target != getCurrentInputConnection()) return false;
+            resetCorrection();
+            lastSpace = 0;
+            boolean handled = target.performContextMenuAction(item.getItemId());
+            if (!handled) android.widget.Toast.makeText(this, "Acción no disponible en esta aplicación",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            refreshTyping();
+            return true;
+        });
+        menu.show();
     }
 
     private void showLanguages(View anchor) {
@@ -861,6 +968,23 @@ public final class CristalIme extends InputMethodService {
 
     private boolean insertPunctuation(String value) {
         boolean addSpace = autoSpace(value);
+        InputConnection connection = getCurrentInputConnection();
+        if (connection != null && value.length() == 1 && ".,;:?!".contains(value)
+                && suggestionsAllowed() && TextUtils.isEmpty(connection.getSelectedText(0))) {
+            CharSequence before = connection.getTextBeforeCursor(2, 0);
+            CharSequence after = connection.getTextAfterCursor(2, 0);
+            if (after != null && after.length() > 0) addSpace = false;
+            if (before != null && before.length() == 2 && before.charAt(1) == ' '
+                    && Character.isLetterOrDigit(before.charAt(0)) && automaticSpace) {
+                connection.beginBatchEdit();
+                try {
+                    if (!connection.deleteSurroundingText(1, 0)) return false;
+                    if (insert(addSpace ? value + " " : value)) return true;
+                    connection.commitText(" ", 1);
+                    return false;
+                } finally { connection.endBatchEdit(); }
+            }
+        }
         return insert(addSpace ? value + " " : value);
     }
 
@@ -892,15 +1016,19 @@ public final class CristalIme extends InputMethodService {
                     }
                 } finally { connection.endBatchEdit(); }
             }
-            if (prefs.on(CORRECT) && TextUtils.isEmpty(connection.getSelectedText(0))) {
+            if (!skipCorrection && prefs.on(CORRECT) && TextUtils.isEmpty(connection.getSelectedText(0))
+                    && Editing.boundary(connection.getTextAfterCursor(2, 0))) {
                 String word = SpanishWords.prefix(before);
-                String corrected = predictions.correction(word);
+                String corrected = Editing.plainWord(before, word) ? activePredictions().correction(word) : word;
                 if (!corrected.equals(word)) {
                     connection.beginBatchEdit();
                     try {
                         if (connection.deleteSurroundingText(word.length(), 0)) {
-                            insert(corrected + " ");
-                            lastSpace = now;
+                            if (insert(corrected + " ")) {
+                                lastSpace = now;
+                                undoOriginal = word;
+                                undoReplacement = corrected + " ";
+                            } else connection.commitText(word, 1);
                             return;
                         }
                     } finally { connection.endBatchEdit(); }
@@ -914,6 +1042,7 @@ public final class CristalIme extends InputMethodService {
     }
 
     private boolean insert(String value) {
+        resetCorrection();
         InputConnection connection = getCurrentInputConnection();
         if (connection == null) return false;
         boolean accepted = true;
@@ -941,7 +1070,13 @@ public final class CristalIme extends InputMethodService {
 
     private void enter() {
         returnToLettersOnSpace = false;
-        if (!sendDefaultEditorAction(true)) insert("\n");
+        resetCorrection();
+        EditorInfo editor = getCurrentInputEditorInfo();
+        InputConnection connection = getCurrentInputConnection();
+        if (editor != null && connection != null && !TextUtils.isEmpty(editor.actionLabel)
+                && (editor.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0) {
+            connection.performEditorAction(editor.actionId);
+        } else if (!sendDefaultEditorAction(true)) insert("\n");
         refreshTyping();
     }
 
@@ -952,6 +1087,22 @@ public final class CristalIme extends InputMethodService {
         if (connection == null) return;
         dismissClipboardSuggestion();
         EditorInfo info = getCurrentInputEditorInfo();
+        String original = undoOriginal;
+        String replacement = undoReplacement;
+        resetCorrection();
+        if (replacement != null && suggestionsAllowed() && !deleteRepeating
+                && TextUtils.isEmpty(connection.getSelectedText(0))
+                && TextUtils.equals(replacement, connection.getTextBeforeCursor(replacement.length(), 0))) {
+            connection.beginBatchEdit();
+            try {
+                if (connection.deleteSurroundingText(replacement.length(), 0)) {
+                    if (connection.commitText(original, 1)) skipCorrection = true;
+                    else connection.commitText(replacement, 1);
+                }
+            } finally { connection.endBatchEdit(); }
+            refreshTyping();
+            return;
+        }
         if (info != null && sensitive(info)) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
         } else {
@@ -966,8 +1117,10 @@ public final class CristalIme extends InputMethodService {
                     BreakIterator graphemes = BreakIterator.getCharacterInstance();
                     graphemes.setText(before.toString());
                     graphemes.last();
-                    int start = graphemes.previous();
-                    connection.deleteSurroundingText(before.length() - Math.max(start, 0), 0);
+                    int start = Editing.emojiStart(before, graphemes.previous());
+                    if (!connection.deleteSurroundingText(before.length() - Math.max(start, 0), 0)) {
+                        sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                    }
                 }
             }
         }
@@ -990,6 +1143,7 @@ public final class CristalIme extends InputMethodService {
         if (strip == null || !prefs.on(STRIP)) return;
         InputConnection connection = getCurrentInputConnection();
         if (connection == null || !suggestionsAllowed()) {
+            clearContact();
             showToolbarActions(false, false);
             strip.removeAllViews();
             visibleSuggestions = null;
@@ -1010,33 +1164,48 @@ public final class CristalIme extends InputMethodService {
         }
         CharSequence before = connection.getTextBeforeCursor(80, 0);
         String prefix = layer == Layer.LETTERS ? SpanishWords.prefix(before) : "";
+        if (prefix.length() < 2) clearContact();
         String previous = before == null ? "" : SpanishWords.prefix(before.toString().trim());
         showToolbarActions(false, layer == Layer.LETTERS && prefs.on(REPLIES)
                 && prefix.isEmpty() && previous.isEmpty());
         List<Suggestion> values = new ArrayList<>();
         if (!prefix.isEmpty()) {
-            for (String word : predictions.complete(prefix, prefs.on(WORDS))) {
-                values.add(new Suggestion(word, () -> suggest(word)));
+            String agreement = prefs.on(GRAMMAR) ? predictions.agreement(before, prefix) : "";
+            if (!agreement.isEmpty()) {
+                values.add(new Suggestion(agreement, () -> {
+                    if (agreement.equals(predictions.agreement(connection.getTextBeforeCursor(80, 0), prefix)))
+                        suggest(agreement, prefix);
+                }));
+            }
+            for (String word : activePredictions().complete(prefix, prefs.on(WORDS), prefs.on(SPELLING))) {
+                if (!word.equals(agreement)) values.add(new Suggestion(word, () -> suggest(word, prefix)));
+            }
+            if (prefs.on(SUGGEST_EMOJI)) {
+                String glyph = Predictions.emoji(prefix);
+                if (!glyph.isEmpty()) {
+                    int at = Math.min(1, values.size());
+                    values.add(at, new Suggestion(glyph, () -> suggest(glyph, prefix)));
+                }
             }
             if (prefs.on(CONTACTS) && !privateEditor && prefix.length() >= 2) {
-                String contact = contact(prefix);
+                String contact = contactSuggestion(prefix);
                 if (!contact.isEmpty()) {
-                    values.add(0, new Suggestion(contact, () -> suggest(contact)));
+                    values.add(0, new Suggestion(contact, () -> suggest(contact, prefix)));
                 }
             }
         } else if (layer == Layer.LETTERS) {
             if (prefs.on(COMPOSE)) {
                 String phrase = predictions.phrase(previous);
-                if (!phrase.isEmpty()) values.add(new Suggestion(phrase, () -> suggest(phrase)));
+                if (!phrase.isEmpty()) values.add(new Suggestion(phrase, () -> suggest(phrase, prefix)));
             }
-            if (smartReplies) {
-                for (String reply : predictions.replies()) {
-                    values.add(new Suggestion(reply, () -> suggest(reply)));
+            if (smartReplies && prefs.on(REPLIES) && prefix.isEmpty() && previous.isEmpty()) {
+                for (String reply : prefs.replies(prefs.language(), privateEditor)) {
+                    values.add(new Suggestion(reply, () -> suggest(reply, prefix)));
                 }
             }
             if (prefs.on(NEXT_WORD) && !previous.isEmpty()) {
                 for (String word : predictions.next(previous)) {
-                    values.add(new Suggestion(word, () -> suggest(word)));
+                    values.add(new Suggestion(word, () -> suggest(word, prefix)));
                 }
             }
         }
@@ -1080,6 +1249,34 @@ public final class CristalIme extends InputMethodService {
         }
     }
 
+    private String contactPrefix = "";
+    private String contactResult = "";
+    private int contactRequest;
+
+    private void clearContact() {
+        contactRequest++;
+        contactPrefix = contactResult = "";
+    }
+
+    private String contactSuggestion(String prefix) {
+        if (prefix.equals(contactPrefix)) return contactResult;
+        clearContact();
+        contactPrefix = prefix;
+        int request = contactRequest;
+        handler.postDelayed(() -> {
+            if (request != contactRequest || !isInputViewShown() || !prefs.on(CONTACTS)) return;
+            mediaExecutor.execute(() -> {
+                String name = contact(prefix);
+                handler.post(() -> {
+                    if (request != contactRequest || !isInputViewShown() || !prefs.on(CONTACTS)) return;
+                    contactResult = predictions.allowed(name) ? name : "";
+                    if (!contactResult.isEmpty()) updateSuggestions();
+                });
+            });
+        }, 120);
+        return "";
+    }
+
     private String contact(String prefix) {
         if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
                 != PackageManager.PERMISSION_GRANTED) return "";
@@ -1089,20 +1286,32 @@ public final class CristalIme extends InputMethodService {
                 new String[]{ContactsContract.Contacts.DISPLAY_NAME_PRIMARY}, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
                 String name = cursor.getString(0);
-                if (name != null && predictions.allowed(name)) return name;
+                if (name != null) return name;
             }
         } catch (RuntimeException unavailable) {}
         return "";
     }
 
-    private void suggest(String word) {
+    private void suggest(String word, String expected) {
         InputConnection connection = getCurrentInputConnection();
         if (connection == null || !suggestionsAllowed()) return;
         connection.beginBatchEdit();
         try {
-            int length = currentPrefix(connection).length();
-            if (length > 0) connection.deleteSurroundingText(length, 0);
-            insert(word + " ");
+            if (!TextUtils.isEmpty(connection.getSelectedText(0))) return;
+            CharSequence after = connection.getTextAfterCursor(2, 0);
+            if (!Editing.boundary(after)) return;
+            String prefix = currentPrefix(connection);
+            if (expected != null && !prefix.equals(expected)) return;
+            // A glide starts a new word. Never remove previously typed text.
+            if (expected == null) {
+                String suffix = Editing.suffix(after);
+                if (insert((prefix.isEmpty() ? "" : " ") + word + suffix)) automaticSpace = !suffix.isEmpty();
+                return;
+            }
+            if (!prefix.isEmpty() && !connection.deleteSurroundingText(prefix.length(), 0)) return;
+            String suffix = Editing.suffix(after);
+            if (insert(word + suffix)) automaticSpace = !suffix.isEmpty();
+            else if (!prefix.isEmpty()) connection.commitText(prefix, 1);
         } finally {
             connection.endBatchEdit();
         }
@@ -1244,6 +1453,7 @@ public final class CristalIme extends InputMethodService {
             private float cursorX;
             private boolean held;
             private boolean moved;
+            private boolean cursorMoved;
             private boolean glide;
             private final Runnable longPress = () -> {
                 if (hold == null || pointer == -1 || moved || !key.isAttachedToWindow()) return;
@@ -1261,6 +1471,7 @@ public final class CristalIme extends InputMethodService {
                     startY = event.getRawY();
                     held = false;
                     moved = false;
+                    cursorMoved = false;
                     glide = false;
                     key.setPressed(true);
                     if (mode == Gesture.LETTER || mode == Gesture.NORMAL) showKeyPreview(key);
@@ -1286,7 +1497,7 @@ public final class CristalIme extends InputMethodService {
                             refreshTyping();
                         }
                     }
-                    if (action != MotionEvent.ACTION_CANCEL && !held) finish(event);
+                    if (action != MotionEvent.ACTION_CANCEL && !held && !cursorMoved) finish(event);
                     if (glide) touchSurface.resetGesture();
                     pointer = -1;
                 }
@@ -1302,9 +1513,14 @@ public final class CristalIme extends InputMethodService {
                     if (previewAnchor == key) hideKeyPreview();
                     key.setPressed(false);
                 }
-                if (mode == Gesture.SPACE && prefs.on(GLIDE_CURSOR) && Math.abs(dx) > dp(12)) {
+                if (mode == Gesture.SPACE && prefs.on(GLIDE_CURSOR) && (cursorMoved || Math.abs(dx) > dp(12))) {
                     float diff = event.getRawX() - cursorX;
                     int steps = (int) (diff / dp(13));
+                    if (steps != 0) {
+                        cursorMoved = true;
+                        resetCorrection();
+                        lastSpace = 0;
+                    }
                     for (int i = 0; i < Math.min(10, Math.abs(steps)); i++) {
                         sendDownUpKeyEvents(steps > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
                     }
@@ -1330,11 +1546,12 @@ public final class CristalIme extends InputMethodService {
                     feedback(key);
                     deleteWord();
                 } else if (glide && touchSurface.letters.length() >= 2) {
-                    String word = predictions.glide(touchSurface.letters.toString());
+                    String word = activePredictions().glide(touchSurface.letters.toString());
                     if (!word.isEmpty()) {
-                        if (shift != Shift.LOWER) word = letterLabel(word.charAt(0)) + word.substring(1);
+                        if (shift == Shift.LOCKED) word = word.toUpperCase(java.util.Locale.ROOT);
+                        else if (shift == Shift.UPPER) word = letterLabel(word.charAt(0)) + word.substring(1);
                         feedback(key);
-                        suggest(word);
+                        suggest(word, null);
                     }
                 } else if (!moved || Math.max(Math.abs(dx), Math.abs(dy)) < dp(17)) {
                     key.performClick();
@@ -1419,6 +1636,7 @@ public final class CristalIme extends InputMethodService {
     }
 
     private void deleteWord() {
+        resetCorrection();
         InputConnection connection = getCurrentInputConnection();
         if (connection == null) return;
         if (!suggestionsAllowed() || !TextUtils.isEmpty(connection.getSelectedText(0))) {
@@ -1455,6 +1673,7 @@ public final class CristalIme extends InputMethodService {
                     insert(text);
                     return;
                 }
+                if (generation != editorGeneration) return;
                 pendingVoiceConnection = connection;
                 pendingVoice = text;
                 voiceDeadline = SystemClock.uptimeMillis() + 3000;
@@ -1533,24 +1752,24 @@ public final class CristalIme extends InputMethodService {
         clearClipboardSuggestion();
         clipboardRefresh = now;
         boolean copiedItems = prefs.on(CLIPBOARD);
-        boolean details = prefs.on(CLIP_DETAILS);
-        if (copiedItems || details) {
+        boolean details = copiedItems && prefs.on(CLIP_DETAILS);
+        if (copiedItems) {
             ClipData.Item clip = ClipboardItems.copied(this);
             if (clip != null) {
                 CharSequence text = clip.getText();
                 if (!TextUtils.isEmpty(text)) {
                     String copied = text.toString();
-                    String detail = details ? ClipboardItems.extracted(text) : "";
-                    String value = copiedItems ? copied : detail;
+                    String detail = details && text.length() <= 2048 ? ClipboardItems.extracted(text) : "";
+                    String value = copied;
                     if (!value.isEmpty()) {
                         clipboardAction = () -> insert(value);
                         clipboardDescription = "Pegar texto";
-                        if (copiedItems && !detail.isEmpty() && !detail.equals(copied)) {
+                        if (!detail.isEmpty() && !detail.equals(copied)) {
                             clipboardDetail = detail;
                         }
                         return;
                     }
-                } else if (copiedItems && clip.getUri() != null && acceptsMedia(clip.getUri())) {
+                } else if (clip.getUri() != null && acceptsMedia(clip.getUri())) {
                     Uri image = clip.getUri();
                     clipboardAction = () -> copyImage(image);
                     clipboardDescription = "Pegar imagen";

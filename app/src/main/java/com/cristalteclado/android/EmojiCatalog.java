@@ -100,7 +100,8 @@ final class EmojiCatalog {
             } catch (IOException error) {
                 Log.e("Cristal", "No se pudo leer la hoja de emojis", error);
             }
-            if (page == null) return null;
+            if (page == null || page.getWidth() < CELL * COLUMNS
+                    || page.getHeight() < CELL * COLUMNS) return null;
             pages.put(pageNumber, page);
         }
 

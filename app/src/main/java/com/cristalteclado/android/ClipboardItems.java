@@ -27,7 +27,11 @@ final class ClipboardItems {
     static ClipData.Item copied(Context context) {
         try {
             ClipData clip = context.getSystemService(ClipboardManager.class).getPrimaryClip();
-            return clip != null && clip.getItemCount() > 0 ? clip.getItemAt(0) : null;
+            if (clip == null || clip.getItemCount() == 0) return null;
+            android.os.PersistableBundle extras = clip.getDescription().getExtras();
+            if (extras != null && extras.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, false))
+                return null;
+            return clip.getItemAt(0);
         } catch (SecurityException blocked) {
             return null;
         }
